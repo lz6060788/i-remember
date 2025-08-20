@@ -19,9 +19,10 @@ class App {
         // 相机控制相关
         this.isDragging = false;
         this.lastMousePosition = new THREE.Vector2();
-        this.cameraOffset = new THREE.Vector3(0, 200, 250); // 提高相机高度，从150增加到200
+        this.cameraOffset = new THREE.Vector3(0, 200, 500);
         this.cameraTarget = new THREE.Vector3(0, 0, 0);   // 相机目标位置
         this.cameraRotation = 0; // 相机水平旋转角度
+        this.cameraPitch = 0.5;    // 相机垂直俯仰角度
         
         this.init();
         this.setupEventListeners();
@@ -66,7 +67,16 @@ class App {
         this.particleSystem = new ParticleSystem(this.scene);
 
         // 创建控制面板
-        this.controlsPanel = new Controls(this.particleSystem);
+        this.controlsPanel = new Controls(this.particleSystem, this.camera, this.cameraTarget);
+        
+        // 设置Controls类的相机更新回调
+        this.controlsPanel.setCameraUpdateCallback(() => {
+            console.log('setCameraUpdateCallback');
+            this.updateCameraFromControls();
+        });
+        
+        // 设置Controls类的相机同步回调
+        this.setupControlsSync();
 
         // 添加坐标轴辅助器
         this.scene.add(this.axisHelper);
@@ -93,6 +103,145 @@ class App {
         this.renderer.domElement.addEventListener('touchstart', this.onTouchStart.bind(this));
         this.renderer.domElement.addEventListener('touchmove', this.onTouchMove.bind(this));
         this.renderer.domElement.addEventListener('touchend', this.onTouchEnd.bind(this));
+        
+        // 重置控制按钮
+        const resetButton = document.getElementById('reset-controls');
+        if (resetButton) {
+            resetButton.addEventListener('click', () => {
+                if (this.controlsPanel) {
+                    this.controlsPanel.resetToDefaults();
+                }
+            });
+        }
+    }
+
+    /**
+     * 递归搜索GUI控制器
+     */
+    findControllerByName(gui, name) {
+        // 搜索当前层级的控制器
+        const controller = gui.controllers.find(c => c._name === name);
+        if (controller) {
+            return controller;
+        }
+        
+        // 递归搜索子文件夹
+        for (const folder of gui.children) {
+            const found = this.findControllerByName(folder, name);
+            if (found) {
+                return found;
+            }
+        }
+        
+        return null;
+    }
+
+    /**
+     * 设置Controls类的相机同步
+     */
+    setupControlsSync() {
+        // 延迟执行，确保GUI已完全初始化
+        setTimeout(() => {
+            if (this.controlsPanel && this.controlsPanel.gui) {
+                // 同步相机旋转控制
+                const cameraRotationController = this.findControllerByName(
+                    this.controlsPanel.gui, '水平朝向'
+                );
+                if (cameraRotationController) {
+                    cameraRotationController.onChange((value) => {
+                        console.log('水平朝向', value);
+                        this.cameraRotation = value;
+                        this.updateCameraFromControls();
+                    });
+                }
+                
+                // 同步相机俯仰角度控制
+                const cameraPitchController = this.findControllerByName(
+                    this.controlsPanel.gui, '垂直朝向'
+                );
+                if (cameraPitchController) {
+                    cameraPitchController.onChange((value) => {
+                        console.log('垂直朝向', value);
+                        this.cameraPitch = value;
+                        this.updateCameraFromControls();
+                    });
+                }
+                
+                // 同步相机高度控制
+                const cameraYController = this.findControllerByName(
+                    this.controlsPanel.gui, '相机高度'
+                );
+                if (cameraYController) {
+                    cameraYController.onChange((value) => {
+                        console.log('相机高度', value);
+                        this.cameraOffset.y = value;
+                        this.updateCameraFromControls();
+                    });
+                }
+                
+                // 同步相机距离控制
+                const cameraDistanceController = this.findControllerByName(
+                    this.controlsPanel.gui, '相机距离'
+                );
+                if (cameraDistanceController) {
+                    cameraDistanceController.onChange((value) => {
+                        console.log('相机距离', value);
+                        this.cameraOffset.z = value;
+                        this.updateCameraFromControls();
+                    });
+                }
+                
+                // 同步相机FOV控制
+                const cameraFOVController = this.findControllerByName(
+                    this.controlsPanel.gui, '视野角度'
+                );
+                if (cameraFOVController) {
+                    cameraFOVController.onChange((value) => {
+                        console.log('视野角度', value);
+                        this.camera.fov = value;
+                        this.camera.updateProjectionMatrix();
+                    });
+                }
+            }
+        }, 100);
+    }
+
+    /**
+     * 从Controls更新相机位置
+     */
+    updateCameraFromControls() {
+        // 计算相机的基础位置 - 考虑旋转和偏移
+        const baseDistance = Math.sqrt(this.cameraOffset.x * this.cameraOffset.x + this.cameraOffset.z * this.cameraOffset.z);
+        const rotatedX = Math.sin(this.cameraRotation) * baseDistance;
+        const rotatedZ = Math.cos(this.cameraRotation) * baseDistance;
+        
+        // 计算基础相机位置（不考虑俯仰角度）
+        const baseCameraX = this.cameraTarget.x + rotatedX;
+        const baseCameraZ = this.cameraTarget.z + rotatedZ;
+        const baseCameraY = this.cameraTarget.y + this.cameraOffset.y;
+        
+        // 应用垂直朝向（俯仰角度）
+        if (this.cameraPitch !== 0) {
+            // 计算相机到目标点的水平距离
+            const horizontalDistance = Math.sqrt(rotatedX * rotatedX + rotatedZ * rotatedZ);
+            
+            // 应用俯仰角度 - 保持水平距离不变，只调整高度
+            const newY = Math.sin(this.cameraPitch) * horizontalDistance;
+            const newHorizontalDistance = Math.cos(this.cameraPitch);
+            
+            // 重新计算相机位置，保持水平方向不变
+            this.camera.position.x = this.cameraTarget.x + rotatedX * newHorizontalDistance;
+            this.camera.position.z = this.cameraTarget.z + rotatedZ * newHorizontalDistance;
+            this.camera.position.y = this.cameraTarget.y + newY;
+        } else {
+            // 没有俯仰角度时，使用基础位置
+            this.camera.position.x = baseCameraX;
+            this.camera.position.z = baseCameraZ;
+            this.camera.position.y = baseCameraY;
+        }
+        
+        // 相机看向目标点
+        this.camera.lookAt(this.cameraTarget);
     }
 
     /**
@@ -154,8 +303,8 @@ class App {
         this.camera.position.z = this.cameraTarget.z + rotatedZ;
         this.camera.position.y = this.cameraTarget.y + this.cameraOffset.y;
         
-        // 相机始终看向目标点，保持平行视角
-        this.camera.lookAt(this.cameraTarget);
+        // 应用垂直朝向（俯仰角度）
+        this.updateCameraFromControls();
         
         // 更新粒子系统的相机位置 - 传递相机目标位置，用于粒子网格重新定位
         if (this.particleSystem) {
@@ -197,8 +346,8 @@ class App {
         this.camera.position.y = this.cameraTarget.y + this.cameraOffset.y;
         this.camera.position.z = this.cameraTarget.z + this.cameraOffset.z;
         
-        // 重新看向目标点
-        this.camera.lookAt(this.cameraTarget);
+        // 应用垂直朝向（俯仰角度）
+        this.updateCameraFromControls();
         
         event.preventDefault();
     }
@@ -264,8 +413,8 @@ class App {
         this.camera.position.z = this.cameraTarget.z + rotatedZ;
         this.camera.position.y = this.cameraTarget.y + this.cameraOffset.y;
         
-        // 相机始终看向目标点
-        this.camera.lookAt(this.cameraTarget);
+        // 应用垂直朝向（俯仰角度）
+        this.updateCameraFromControls();
         
         // 更新粒子系统的相机位置 - 传递相机目标位置，用于粒子网格重新定位
         if (this.particleSystem) {
