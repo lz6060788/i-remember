@@ -1,0 +1,27 @@
+{
+  "name": "i-remember-particles",
+  "version": "1.0.0",
+  "description": "Three.js粒子系统demo，模拟光点波浪效果",
+  "main": "src/main.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.158.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0"
+  },
+  "keywords": [
+    "three.js",
+    "particles",
+    "webgl",
+    "shaders",
+    "3d"
+  ],
+  "author": "",
+  "license": "MIT"
+}
