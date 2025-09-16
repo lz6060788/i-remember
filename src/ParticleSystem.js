@@ -23,17 +23,17 @@ export class ParticleSystem {
             fov: 120,
             d: 0.5,
             // 集聚效应参数
-            clusterIntensity: 0.9,      // 集聚强度 (0-1)
-            clusterRadius: 100.0,        // 集聚半径
+            clusterIntensity: 0.99,      // 集聚强度 (0-1)
+            clusterRadius: 200.0,        // 集聚半径
             clusterRandomness: 0.1      // 随机概率 (0-1)，不受集聚约束的概率
         };
         
-        // 区块系统参数
-        this.chunkSize = 180;           // 进一步增加区块大小，从150增加到180，大幅减少边界感
-        this.chunkGridSize = 11;        // 增加区块网格大小，从9x9增加到11x11=121个区块
-        this.particlesPerChunk = 180;   // 增加每个区块的粒子数量，从150增加到180
-        this.loadDistance = 450;        // 增加加载距离，从350增加到450，确保更远的预加载
-        this.unloadDistance = 600;      // 增加卸载距离，从500增加到600，避免频繁加载/卸载
+        // 区块系统参数 - 大幅增加覆盖范围，实现更平滑的粒子显现
+        this.chunkSize = 200;           // 进一步增加区块大小，从180增加到200，减少边界感
+        this.chunkGridSize = 15;        // 大幅增加区块网格大小，从11x11增加到15x15=225个区块
+        this.particlesPerChunk = 200;   // 增加每个区块的粒子数量，从180增加到200
+        this.loadDistance = 800;        // 大幅增加加载距离，从450增加到800，确保更远的预加载
+        this.unloadDistance = 1200;     // 大幅增加卸载距离，从600增加到1200，避免频繁加载/卸载
         
         // 区块管理
         this.chunks = new Map();        // 已加载的区块
@@ -196,6 +196,7 @@ export class ParticleSystem {
             varying float distanceToCamera;
             varying float randomColor; // 添加随机颜色变化
             varying float clusterFactor; // 添加集聚因子
+            varying float randomSize; // 添加随机大小变化
             
             uniform float time;
             uniform float terrainScale;
@@ -286,23 +287,43 @@ export class ParticleSystem {
                 // 计算透明度 - 移除基于X轴位置的渐变，改为基于相机距离
                 // 移除centerRatio，因为它会让远离原点的粒子不可见
                 
-                // 基于高度的透明度变化
-                float heightAlpha = smoothstep(0.0, 100.0, height) * 0.5 + 0.5;
+                // 增强基于高度的透明度变化 - 更强烈的对比度
+                float heightAlpha = smoothstep(0.0, 150.0, height) * 0.7 + 0.3; // 从100增加到150，从0.5+0.5改为0.7+0.3
                 
-                // 距离衰减 - 基于到相机的距离，而不是到原点的距离
-                float distanceAlpha = 1.0 - smoothstep(1000.0, 3000.0, distanceToCamera);
+                // 增强距离衰减 - 更平滑的渐变，更大的衰减范围
+                float distanceAlpha = 1.0 - smoothstep(500.0, 2500.0, distanceToCamera); // 从1000-3000改为500-2500，更早开始衰减
                 
-                pAlpha = heightAlpha * distanceAlpha * fade;
+                // 添加额外的距离渐变层 - 创建多层透明度效果
+                float distanceAlpha2 = 1.0 - smoothstep(2000.0, 4000.0, distanceToCamera); // 第二层距离衰减
+                float distanceAlpha3 = 1.0 - smoothstep(3500.0, 6000.0, distanceToCamera); // 第三层距离衰减
+                
+                // 组合多层距离衰减 - 创建更复杂的透明度变化
+                float combinedDistanceAlpha = distanceAlpha * 0.6 + distanceAlpha2 * 0.3 + distanceAlpha3 * 0.1;
+                
+                // 基础透明度 - 结合高度和距离衰减
+                float baseAlpha = heightAlpha * combinedDistanceAlpha * fade;
+                
+                // // 集聚因子影响透明度 - 集聚度高的地方透明度更高（更亮）
+                // // 集聚度低的地方透明度更低（更暗）
+                // float clusterAlpha = mix(0.3, 1.0, clusterFactor); // 透明度变化范围：0.3-1.0
+                // 
+                // // 最终透明度 = 基础透明度 × 集聚透明度
+                // pAlpha = baseAlpha * clusterAlpha;
+                pAlpha = baseAlpha;
                 
                 // 设置最终位置
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
                 
-                // 粒子大小 - 体积变小，增强锐利度
-                float baseSize = 3.0; // 从10.0减小到3.0，体积变小
-                float heightSize = smoothstep(0.0, 100.0, height) * 2.0; // 从6.0减小到2.0
+                // 粒子大小 - 随机化大小以显示光晕效果
+                float baseSize = 6.0; // 基础大小
+                float heightSize = smoothstep(0.0, 100.0, height) * 3.0; // 高度影响
                 float distanceSize = 3000.0 / max(distanceToCamera, 1.0);
                 
-                gl_PointSize = (baseSize + heightSize) * distanceSize * 0.15; // 从0.4减小到0.15，进一步减小体积
+                // 随机大小因子 - 基于粒子位置生成稳定的随机值
+                randomSize = hash(worldPos + vec2(456.7, 789.1));
+                float sizeVariation = mix(0.5, 1.5, randomSize); // 大小变化范围：0.5-1.5倍
+                
+                gl_PointSize = (baseSize + heightSize) * distanceSize * 0.25 * sizeVariation; // 应用随机大小
                 
                 // 透明度强度 - 固定值，不随时间变化
                 alphaIntensity = 1.0;
@@ -339,51 +360,81 @@ export class ParticleSystem {
             }
         `;
 
-        // 片段着色器
+        // 片段着色器 - 实现光晕效果
         const fragmentShader = `
             varying float pAlpha;
             varying float alphaIntensity;
             varying float distanceToCamera;
             varying float randomColor; // 接收随机颜色值
             varying float clusterFactor; // 接收集聚因子
+            varying float randomSize; // 接收随机大小值
             
             uniform float colorBlend;
+            
+            // 噪声函数 - 用于添加噪点效果
+            float hash(vec2 p) {
+                return fract(sin(dot(p, vec2(127.1, 78.233))) * 43758.5453);
+            }
+            
+            float noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                vec2 u = f * f * (3.0 - 2.0 * f);
+                
+                float a = hash(i);
+                float b = hash(i + vec2(1.0, 0.0));
+                float c = hash(i + vec2(0.0, 1.0));
+                float d = hash(i + vec2(1.0, 1.0));
+                
+                return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+            }
             
             void main() {
                 // 计算到粒子中心的距离
                 float distanceToCenter = length(gl_PointCoord.xy - 0.5) * 2.0;
                 
-                // 创建锐利的圆形粒子 - 移除模糊效果
-                float alpha = step(distanceToCenter, 1.0); // 使用step函数创建锐利边缘，替代smoothstep
-                alpha *= pAlpha;
+                // 创建光晕效果 - 内心圆保持锐利，外圈光晕模糊
+                // 内心圆区域 (0.0 - 0.15) - 锐利边缘
+                float innerCircle = step(0.0, distanceToCenter) - step(0.15, distanceToCenter);
                 
-                // 颜色混合：橙黄色到白色之间的随机颜色
-                vec3 orangeYellow = vec3(1.0, 0.7, 0.2);  // 橙黄色
-                vec3 white = vec3(1.0, 1.0, 1.0);         // 白色
+                // 中间光晕区域 (0.15 - 0.25) - 渐变
+                float middleHalo = (step(0.15, distanceToCenter) - step(0.25, distanceToCenter)) * mix(1.0, 0.4, (distanceToCenter - 0.15) / (0.25 - 0.15));
                 
-                // 使用随机值在橙黄色和白色之间插值
-                vec3 color = mix(orangeYellow, white, randomColor);
+                // 外圈光晕区域 (0.25 - 0.35) - 渐变
+                float outerHalo = (step(0.25, distanceToCenter) - step(0.35, distanceToCenter)) * mix(0.4, 0.15, (distanceToCenter - 0.25) / (0.35 - 0.25));
                 
-                // 应用集聚效应到颜色亮度
-                // 集聚因子影响颜色的明度和饱和度
-                float brightness = mix(0.6, 1.2, clusterFactor); // 亮度变化范围
-                float saturation = mix(0.8, 1.0, clusterFactor); // 饱和度变化范围
+                // 最外圈光晕区域 (0.35 - 1.0) - 渐变到透明
+                float finalHalo = (step(0.35, distanceToCenter) - step(1.0, distanceToCenter)) * mix(0.15, 0.0, (distanceToCenter - 0.35) / (1.0 - 0.35));
                 
-                // 调整颜色亮度和饱和度
+                // 组合所有光晕层
+                float alpha = innerCircle + middleHalo + outerHalo + finalHalo;
+                
+                // 应用透明度强度
+                alpha = pow(abs(alpha), alphaIntensity) * pAlpha;
+                
+                // 颜色渐变 - 从中心到边缘的颜色变化，实现轻微色散效果
+                // 中心：橙红色 (252, 132, 3) / 255
+                // 边缘：白色 (255, 255, 255) / 255
+                vec3 centerColor = vec3(252.0, 132.0, 3.0) / 255.0;  // 橙红色
+                vec3 edgeColor = vec3(255.0, 255.0, 255.0) / 255.0;   // 白色
+                vec3 color = mix(centerColor, edgeColor, distanceToCenter);
+                
+                // 添加噪点效果 - 基于像素坐标生成随机噪声
+                float noiseValue = noise(gl_PointCoord.xy * 50.0 + randomColor * 100.0);
+                float noiseIntensity = 0.1; // 噪点强度
+                color += vec3(noiseValue * noiseIntensity);
+                
+                // 应用集聚效应 - 集聚度高的地方更亮
+                float brightness = mix(0.8, 1.5, clusterFactor);
                 color *= brightness;
                 
-                // 简单的饱和度调整（保持色调不变）
-                vec3 luminance = vec3(0.299, 0.587, 0.114);
-                float gray = dot(color, luminance);
-                color = mix(vec3(gray), color, saturation);
-                
-                // 添加集聚发光效果
-                float glowIntensity = clusterFactor * 0.8; // 发光强度
-                vec3 glowColor = vec3(1.0, 0.9, 0.6); // 暖色调发光
+                // 添加发光效果 - 集聚度高的地方发光更强
+                float glowIntensity = clusterFactor * 0.8;
+                vec3 glowColor = vec3(1.0, 0.8, 0.4); // 暖色调发光
                 color = mix(color, glowColor, glowIntensity * 0.3);
                 
                 // 确保颜色值在合理范围内
-                color = clamp(color, 0.0, 1.5); // 允许稍微超过1.0以增强发光效果
+                color = clamp(color, 0.0, 2.0);
                 
                 gl_FragColor = vec4(color, alpha);
             }
@@ -459,12 +510,13 @@ export class ParticleSystem {
         // 需要加载的区块 - 确保覆盖所有方向，包括对角线方向
         const chunksToLoad = [];
         
-        // 方法1：圆形加载模式 - 确保所有方向都有均匀覆盖
-        for (let x = currentChunkX - loadRadius; x <= currentChunkX + loadRadius; x++) {
-            for (let z = currentChunkZ - loadRadius; z <= currentChunkZ + loadRadius; z++) {
+        // 方法1：增强圆形加载模式 - 确保所有方向都有均匀覆盖，增加加载半径
+        const enhancedLoadRadius = Math.ceil(loadRadius * 1.5); // 增加50%的加载半径
+        for (let x = currentChunkX - enhancedLoadRadius; x <= currentChunkX + enhancedLoadRadius; x++) {
+            for (let z = currentChunkZ - enhancedLoadRadius; z <= currentChunkZ + enhancedLoadRadius; z++) {
                 // 计算到中心区块的距离
                 const distance = Math.sqrt((x - currentChunkX) ** 2 + (z - currentChunkZ) ** 2);
-                if (distance <= loadRadius) {
+                if (distance <= enhancedLoadRadius) {
                     chunksToLoad.push({ x, z });
                 }
             }
@@ -628,13 +680,13 @@ export class ParticleSystem {
     }
 
     /**
-     * 更新参数
+     * 更新参数 - 修复了uniforms的设置方式
      */
     updateParams(newParams) {
         Object.assign(this.params, newParams);
         
         if (this.material && this.material.uniforms) {
-            // 更新着色器uniforms
+            // 更新着色器uniforms - 修复：所有参数都直接更新value属性
             if (this.params.terrainScale !== undefined) {
                 this.material.uniforms.terrainScale.value = this.params.terrainScale;
             }
@@ -645,13 +697,24 @@ export class ParticleSystem {
                 this.material.uniforms.waveStrength.value = this.params.waveStrength;
             }
             if (this.params.terrainOctaves !== undefined) {
-                this.material.uniforms.terrainOctaves = { value: this.params.terrainOctaves };
+                // 修复：直接更新value属性而不是重新赋值
+                if (!this.material.uniforms.terrainOctaves) {
+                    this.material.uniforms.terrainOctaves = { value: this.params.terrainOctaves };
+                } else {
+                    this.material.uniforms.terrainOctaves.value = this.params.terrainOctaves;
+                }
             }
             if (this.params.colorBlend !== undefined) {
-                this.material.uniforms.colorBlend = { value: this.params.colorBlend };
+                // 修复：直接更新value属性而不是重新赋值
+                this.material.uniforms.colorBlend.value = this.params.colorBlend;
             }
             if (this.params.particleSize !== undefined) {
-                this.material.uniforms.particleSize = { value: this.params.particleSize };
+                // 修复：直接更新value属性而不是重新赋值
+                if (!this.material.uniforms.particleSize) {
+                    this.material.uniforms.particleSize = { value: this.params.particleSize };
+                } else {
+                    this.material.uniforms.particleSize.value = this.params.particleSize;
+                }
             }
             // 更新集聚效应参数
             if (this.params.clusterIntensity !== undefined) {

@@ -14,6 +14,13 @@ export class Controls {
         this.controls = {};
         this.onCameraUpdate = null; // 相机更新回调
         
+        // 相机偏移量 - 直接引用到main.js中的相机控制变量
+        this.cameraOffset = {
+            x: 50,
+            y: 150,
+            z: 500
+        };
+        
         this.init();
     }
 
@@ -64,7 +71,7 @@ export class Controls {
             });
         
         // 相机Y轴位置控制
-        this.controls.cameraY = this.camera.position.y;
+        this.controls.cameraY = this.cameraOffset.y;
         cameraFolder.add(this.controls, 'cameraY', 100, 500, 10)
             .name('相机高度')
             .onChange((value) => {
@@ -72,7 +79,7 @@ export class Controls {
             });
         
         // 相机距离控制
-        this.controls.cameraDistance = 250;
+        this.controls.cameraDistance = this.cameraOffset.z;
         cameraFolder.add(this.controls, 'cameraDistance', 150, 500, 10)
             .name('相机距离')
             .onChange((value) => {
@@ -283,8 +290,19 @@ export class Controls {
      * 更新相机旋转
      */
     updateCameraRotation(rotation) {
-        // 相机旋转由main.js处理，这里只记录值
+        // 更新内部值
         this.controls.cameraRotation = rotation;
+        // 直接更新相机位置
+        if (this.camera && this.cameraTarget) {
+            // 计算新的相机位置
+            const baseDistance = Math.sqrt(this.cameraOffset.x * this.cameraOffset.x + this.cameraOffset.z * this.cameraOffset.z);
+            const rotatedX = Math.sin(rotation) * baseDistance;
+            const rotatedZ = Math.cos(rotation) * baseDistance;
+            
+            this.camera.position.x = this.cameraTarget.x + rotatedX;
+            this.camera.position.z = this.cameraTarget.z + rotatedZ;
+            this.camera.lookAt(this.cameraTarget);
+        }
         // 触发相机更新回调
         if (this.onCameraUpdate) {
             this.onCameraUpdate();
@@ -295,8 +313,29 @@ export class Controls {
      * 更新相机俯仰角度
      */
     updateCameraPitch(pitch) {
-        // 相机俯仰角度由main.js处理，这里只记录值
+        // 更新内部值
         this.controls.cameraPitch = pitch;
+        // 直接更新相机位置
+        if (this.camera && this.cameraTarget) {
+            // 计算相机到目标点的水平距离
+            const dx = this.camera.position.x - this.cameraTarget.x;
+            const dz = this.camera.position.z - this.cameraTarget.z;
+            const horizontalDistance = Math.sqrt(dx * dx + dz * dz);
+            
+            // 应用俯仰角度
+            const normalizedX = dx / horizontalDistance;
+            const normalizedZ = dz / horizontalDistance;
+            
+            const newY = Math.sin(pitch) * horizontalDistance;
+            const newHorizontalDistance = Math.cos(pitch);
+            
+            // 重新计算相机位置
+            this.camera.position.x = this.cameraTarget.x + normalizedX * newHorizontalDistance * horizontalDistance;
+            this.camera.position.z = this.cameraTarget.z + normalizedZ * newHorizontalDistance * horizontalDistance;
+            this.camera.position.y = this.cameraTarget.y + newY;
+            
+            this.camera.lookAt(this.cameraTarget);
+        }
         // 触发相机更新回调
         if (this.onCameraUpdate) {
             this.onCameraUpdate();
@@ -307,8 +346,14 @@ export class Controls {
      * 更新相机Y轴位置
      */
     updateCameraY(y) {
-        // 相机Y轴位置由main.js处理，这里只记录值
+        // 更新内部值
         this.controls.cameraY = y;
+        this.cameraOffset.y = y;
+        // 直接更新相机位置
+        if (this.camera && this.cameraTarget) {
+            this.camera.position.y = this.cameraTarget.y + y;
+            this.camera.lookAt(this.cameraTarget);
+        }
         // 触发相机更新回调
         if (this.onCameraUpdate) {
             this.onCameraUpdate();
@@ -319,8 +364,23 @@ export class Controls {
      * 更新相机距离
      */
     updateCameraDistance(distance) {
-        // 相机距离由main.js处理，这里只记录值
+        // 更新内部值
         this.controls.cameraDistance = distance;
+        this.cameraOffset.z = distance;
+        // 直接更新相机位置
+        if (this.camera && this.cameraTarget) {
+            // 保持水平旋转角度不变，只更新距离
+            const rotation = this.controls.cameraRotation;
+            const baseDistance = distance;
+            const rotatedX = Math.sin(rotation) * baseDistance;
+            const rotatedZ = Math.cos(rotation) * baseDistance;
+            
+            this.camera.position.x = this.cameraTarget.x + rotatedX;
+            this.camera.position.z = this.cameraTarget.z + rotatedZ;
+            this.camera.position.y = this.cameraTarget.y + this.cameraOffset.y;
+            
+            this.camera.lookAt(this.cameraTarget);
+        }
         // 触发相机更新回调
         if (this.onCameraUpdate) {
             this.onCameraUpdate();
@@ -481,6 +541,10 @@ export class Controls {
                 this.controls[key] = value;
             }
         });
+        
+        // 更新相机偏移量
+        this.cameraOffset.y = defaults.cameraY;
+        this.cameraOffset.z = defaults.cameraDistance;
         
         // 触发所有onChange事件
         this.gui.controllers.forEach(controller => {
