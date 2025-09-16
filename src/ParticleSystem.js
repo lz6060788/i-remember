@@ -23,15 +23,15 @@ export class ParticleSystem {
             fov: 120,
             d: 0.5,
             // 集聚效应参数
-            clusterIntensity: 0.99,      // 集聚强度 (0-1)
+            clusterIntensity: 0,      // 集聚强度 (0-1)
             clusterRadius: 200.0,        // 集聚半径
-            clusterRandomness: 0.1      // 随机概率 (0-1)，不受集聚约束的概率
+            clusterRandomness: 0      // 随机概率 (0-1)，不受集聚约束的概率
         };
         
         // 区块系统参数 - 大幅增加覆盖范围，实现更平滑的粒子显现
         this.chunkSize = 200;           // 进一步增加区块大小，从180增加到200，减少边界感
         this.chunkGridSize = 15;        // 大幅增加区块网格大小，从11x11增加到15x15=225个区块
-        this.particlesPerChunk = 200;   // 增加每个区块的粒子数量，从180增加到200
+        this.particlesPerChunk = 1000;   // 增加每个区块的粒子数量，从180增加到200
         this.loadDistance = 800;        // 大幅增加加载距离，从450增加到800，确保更远的预加载
         this.unloadDistance = 1200;     // 大幅增加卸载距离，从600增加到1200，避免频繁加载/卸载
         
@@ -315,21 +315,32 @@ export class ParticleSystem {
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
                 
                 // 粒子大小 - 随机化大小以显示光晕效果
-                float baseSize = 6.0; // 基础大小
-                float heightSize = smoothstep(0.0, 100.0, height) * 3.0; // 高度影响
+                float baseSize = 1.0; // 基础大小
+                float heightSize = smoothstep(0.0, 100.0, height) * 0.5; // 高度影响
                 float distanceSize = 3000.0 / max(distanceToCamera, 1.0);
                 
                 // 随机大小因子 - 基于粒子位置生成稳定的随机值
                 randomSize = hash(worldPos + vec2(456.7, 789.1));
                 float sizeVariation = mix(0.5, 1.5, randomSize); // 大小变化范围：0.5-1.5倍
                 
-                gl_PointSize = (baseSize + heightSize) * distanceSize * 0.25 * sizeVariation; // 应用随机大小
+                // 生成随机颜色值 - 基于粒子位置生成稳定的随机值
+                randomColor = hash(worldPos + vec2(123.4, 567.8));
+
+                // 添加闪烁效果 - 部分粒子随时间变化大小
+                float flickerEffect = 1.0;
+                // 增加闪烁粒子的比例到50%，使其更明显
+                if (randomColor < 0.7) {
+                    // 增加闪烁频率和振幅，使效果更明显
+                    float flickerFrequency = 1.0 + randomColor * 14.0; // 加快频率，范围调整为1.0-5.0
+                    float flickerAmplitude = 0.1 + randomColor * 0.4; // 闪烁振幅范围：0.1-0.5
+                    // 使用sin函数创建周期性的大小变化
+                    flickerEffect = 1.0 + sin(time * flickerFrequency + randomColor * 10.0) * flickerAmplitude;
+                }
+                
+                gl_PointSize = (baseSize + heightSize) * distanceSize * 0.25 * sizeVariation * flickerEffect; // 应用随机大小和闪烁效果
                 
                 // 透明度强度 - 固定值，不随时间变化
                 alphaIntensity = 1.0;
-                
-                // 生成随机颜色值 - 基于粒子位置生成稳定的随机值
-                randomColor = hash(worldPos + vec2(123.4, 567.8));
                 
                 // 计算集聚因子 - 基于空间位置和噪声
                 // 使用多层噪声创建集聚模式
@@ -412,11 +423,41 @@ export class ParticleSystem {
                 // 应用透明度强度
                 alpha = pow(abs(alpha), alphaIntensity) * pAlpha;
                 
+                                // 使用随机颜色值决定粒子的基础色调
+                vec3 centerColor;
+                vec3 edgeColor;
+                
+                // 根据randomColor的值抽取不同的基础色调
+                if (randomColor < 0.67) {
+                    // 黄色调粒子 (约33%的粒子)
+                    centerColor = vec3(252.0, 132.0, 3.0) / 255.0;  // 橙黄色
+                    edgeColor = vec3(255.0, 255.0, 200.0) / 255.0; // 浅黄色光晕
+                } else if (randomColor < 0.86) {
+                    // 红色调粒子 (约33%的粒子)
+                    centerColor = vec3(152.0, 38.0, 38.0) / 255.0;  // 鲜红色
+                    edgeColor = vec3(255.0, 111.0, 111.0) / 255.0; // 浅红色光晕
+                } else {
+                    // 白色调粒子 (约33%的粒子)
+                    centerColor = vec3(255.0, 255.0, 255.0) / 255.0; // 纯白色
+                    edgeColor = vec3(220.0, 220.0, 255.0) / 255.0;  // 淡蓝色光晕
+                }
+                
+                // // 在基础色调上添加一些随机变化
+                // float colorVariation = noise(worldPos + vec2(123.4, 567.8));
+                // vec3 randomTint = vec3(
+                //     0.95 + colorVariation * 0.1,  // 亮度微调范围: 0.95-1.05
+                //     0.95 + colorVariation * 0.1,
+                //     0.95 + colorVariation * 0.1
+                // );
+                
+                // // 应用随机色调到中心颜色
+                // centerColor *= randomTint;
+
                 // 颜色渐变 - 从中心到边缘的颜色变化，实现轻微色散效果
                 // 中心：橙红色 (252, 132, 3) / 255
                 // 边缘：白色 (255, 255, 255) / 255
-                vec3 centerColor = vec3(252.0, 132.0, 3.0) / 255.0;  // 橙红色
-                vec3 edgeColor = vec3(255.0, 255.0, 255.0) / 255.0;   // 白色
+                // vec3 centerColor = vec3(252.0, 132.0, 3.0) / 255.0;  // 橙红色
+                // vec3 edgeColor = vec3(255.0, 255.0, 255.0) / 255.0;   // 白色
                 vec3 color = mix(centerColor, edgeColor, distanceToCenter);
                 
                 // 添加噪点效果 - 基于像素坐标生成随机噪声
@@ -470,7 +511,10 @@ export class ParticleSystem {
      * 更新粒子系统
      */
     update(time, deltaTime) {
-        // 不再需要时间更新，粒子位置固定
+        // 更新时间参数，使粒子闪烁效果生效
+        if (this.material && this.material.uniforms) {
+            this.material.uniforms.time.value = time;
+        }
     }
 
     /**
@@ -549,7 +593,7 @@ export class ParticleSystem {
             }
         }
         
-        // 方法3：基于移动方向的智能预加载
+        // 基于移动方向的智能预加载
         if (moveDirection.x !== 0 || moveDirection.z !== 0) {
             const directionLoadRadius = Math.ceil(loadRadius * 1.8); // 移动方向上的加载半径增加80%
             
@@ -683,6 +727,8 @@ export class ParticleSystem {
      * 更新参数 - 修复了uniforms的设置方式
      */
     updateParams(newParams) {
+        // 添加调试信息，确认updateParams被调用
+        console.log('粒子系统参数更新:', newParams);
         Object.assign(this.params, newParams);
         
         if (this.material && this.material.uniforms) {

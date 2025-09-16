@@ -22,7 +22,7 @@ class App {
         this.cameraOffset = new THREE.Vector3(50, 150, 500);
         this.cameraTarget = new THREE.Vector3(0, 0, 0);   // 相机目标位置
         this.cameraRotation = 0; // 相机水平旋转角度
-        this.cameraPitch = 0.1;    // 相机垂直俯仰角度
+        this.cameraPitch = 0.3;    // 相机垂直俯仰角度
         
         this.init();
         this.setupEventListeners();

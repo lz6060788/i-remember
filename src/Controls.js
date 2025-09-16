@@ -80,7 +80,7 @@ export class Controls {
         
         // 相机距离控制
         this.controls.cameraDistance = this.cameraOffset.z;
-        cameraFolder.add(this.controls, 'cameraDistance', 150, 500, 10)
+        cameraFolder.add(this.controls, 'cameraDistance', 150, 800, 10)
             .name('相机距离')
             .onChange((value) => {
                 this.updateCameraDistance(value);
@@ -113,7 +113,7 @@ export class Controls {
         
         // 波浪强度控制
         this.controls.waveStrength = this.particleSystem.params.waveStrength;
-        particleFolder.add(this.controls, 'waveStrength', 0.1, 3.0, 1.5)
+        particleFolder.add(this.controls, 'waveStrength', 1.5, 3.0, 0.1)
             .name('波浪强度')
             .onChange((value) => {
                 this.particleSystem.updateParams({ waveStrength: value });
@@ -121,7 +121,7 @@ export class Controls {
         
         // 地形缩放控制
         this.controls.terrainScale = this.particleSystem.params.terrainScale;
-        particleFolder.add(this.controls, 'terrainScale', 0.001, 0.05, 0.004)
+        particleFolder.add(this.controls, 'terrainScale', 0.004, 0.008, 0.001)
             .name('地形缩放')
             .onChange((value) => {
                 this.particleSystem.updateParams({ terrainScale: value });
@@ -129,7 +129,7 @@ export class Controls {
         
         // 地形振幅控制
         this.controls.terrainAmplitude = this.particleSystem.params.terrainAmplitude;
-        particleFolder.add(this.controls, 'terrainAmplitude', 10, 300, 120)
+        particleFolder.add(this.controls, 'terrainAmplitude', 80, 300, 10)
             .name('地形振幅')
             .onChange((value) => {
                 this.particleSystem.updateParams({ terrainAmplitude: value });
@@ -162,7 +162,7 @@ export class Controls {
         
         // 每个区块的粒子数量
         this.controls.particlesPerChunk = this.particleSystem.particlesPerChunk;
-        chunkFolder.add(this.controls, 'particlesPerChunk', 100, 300, 10)
+        chunkFolder.add(this.controls, 'particlesPerChunk', 1000, 3000, 100)
             .name('区块粒子数')
             .onChange((value) => {
                 this.updateParticlesPerChunk(value);
