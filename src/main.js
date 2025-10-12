@@ -17,13 +17,12 @@ class App {
         this.axisHelper = new THREE.AxesHelper(100000);
         
         // 相机控制相关
+        this.controlsPanel = null;
         this.isDragging = false;
         this.lastMousePosition = new THREE.Vector2();
         this.cameraOffset = new THREE.Vector3(50, 150, 500);
         this.cameraTarget = new THREE.Vector3(0, 0, 0);   // 相机目标位置
-        this.cameraRotation = 0; // 相机水平旋转角度
-        this.cameraPitch = 0.3;    // 相机垂直俯仰角度
-        
+    
         this.init();
         this.setupEventListeners();
         this.animate();
@@ -44,15 +43,21 @@ class App {
             0.1,
             5000
         );
-        
+
+        // 创建粒子系统
+        this.particleSystem = new ParticleSystem(this.scene);
+
+        // 创建控制面板
+        this.controlsPanel = new Controls(this.particleSystem, this.camera, this.cameraTarget);
+
         // 设置相机初始位置 - 接近平行视角
-        this.camera.position.copy(this.cameraOffset);
+        this.camera.position.copy(this.controlsPanel.cameraOffset);
         this.camera.lookAt(this.cameraTarget);
 
         // 创建渲染器
         this.renderer = new THREE.WebGLRenderer({ 
             antialias: true,
-            alpha: true 
+            alpha: true
         });
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -63,23 +68,16 @@ class App {
         // 添加到DOM
         document.getElementById('canvas-container').appendChild(this.renderer.domElement);
 
-        // 创建粒子系统
-        this.particleSystem = new ParticleSystem(this.scene);
-
-        // 创建控制面板
-        this.controlsPanel = new Controls(this.particleSystem, this.camera, this.cameraTarget);
-        
         // 设置Controls类的相机更新回调
         this.controlsPanel.setCameraUpdateCallback(() => {
-            console.log('setCameraUpdateCallback');
             this.updateCameraFromControls();
         });
-        
-        // 设置Controls类的相机同步回调
-        this.setupControlsSync();
 
-        // 添加坐标轴辅助器
-        this.scene.add(this.axisHelper);
+        // 设置Controls类的相机同步回调
+        // this.setupControlsSync();
+
+        // // 添加坐标轴辅助器
+        // this.scene.add(this.axisHelper);
     }
 
     /**
@@ -98,12 +96,12 @@ class App {
         this.renderer.domElement.addEventListener('mousemove', this.onMouseMove.bind(this));
         this.renderer.domElement.addEventListener('mouseup', this.onMouseUp.bind(this));
         this.renderer.domElement.addEventListener('wheel', this.onWheel.bind(this));
-        
+
         // 触摸事件支持
         this.renderer.domElement.addEventListener('touchstart', this.onTouchStart.bind(this));
         this.renderer.domElement.addEventListener('touchmove', this.onTouchMove.bind(this));
         this.renderer.domElement.addEventListener('touchend', this.onTouchEnd.bind(this));
-        
+
         // 重置控制按钮
         const resetButton = document.getElementById('reset-controls');
         if (resetButton) {
@@ -137,102 +135,34 @@ class App {
     }
 
     /**
-     * 设置Controls类的相机同步
-     */
-    setupControlsSync() {
-        // 延迟执行，确保GUI已完全初始化
-        setTimeout(() => {
-            if (this.controlsPanel && this.controlsPanel.gui) {
-                // 同步相机旋转控制
-                const cameraRotationController = this.findControllerByName(
-                    this.controlsPanel.gui, '水平朝向'
-                );
-                if (cameraRotationController) {
-                    cameraRotationController.onChange((value) => {
-                        console.log('水平朝向', value);
-                        this.cameraRotation = value;
-                        this.updateCameraFromControls();
-                    });
-                }
-                
-                // 同步相机俯仰角度控制
-                const cameraPitchController = this.findControllerByName(
-                    this.controlsPanel.gui, '垂直朝向'
-                );
-                if (cameraPitchController) {
-                    cameraPitchController.onChange((value) => {
-                        console.log('垂直朝向', value);
-                        this.cameraPitch = value;
-                        this.updateCameraFromControls();
-                    });
-                }
-                
-                // 同步相机高度控制
-                const cameraYController = this.findControllerByName(
-                    this.controlsPanel.gui, '相机高度'
-                );
-                if (cameraYController) {
-                    cameraYController.onChange((value) => {
-                        console.log('相机高度', value);
-                        this.cameraOffset.y = value;
-                        this.updateCameraFromControls();
-                    });
-                }
-                
-                // 同步相机距离控制
-                const cameraDistanceController = this.findControllerByName(
-                    this.controlsPanel.gui, '相机距离'
-                );
-                if (cameraDistanceController) {
-                    cameraDistanceController.onChange((value) => {
-                        console.log('相机距离', value);
-                        this.cameraOffset.z = value;
-                        this.updateCameraFromControls();
-                    });
-                }
-                
-                // 同步相机FOV控制
-                const cameraFOVController = this.findControllerByName(
-                    this.controlsPanel.gui, '视野角度'
-                );
-                if (cameraFOVController) {
-                    cameraFOVController.onChange((value) => {
-                        console.log('视野角度', value);
-                        this.camera.fov = value;
-                        this.camera.updateProjectionMatrix();
-                    });
-                }
-            }
-        }, 100);
-    }
-
-    /**
      * 从Controls更新相机位置
      */
     updateCameraFromControls() {
+        console.log(this.controlsPanel.controls)
+        const { controls, cameraTarget, cameraOffset } = this.controlsPanel;
         // 计算相机的基础位置 - 考虑旋转和偏移
-        const baseDistance = Math.sqrt(this.cameraOffset.x * this.cameraOffset.x + this.cameraOffset.z * this.cameraOffset.z);
-        const rotatedX = Math.sin(this.cameraRotation) * baseDistance;
-        const rotatedZ = Math.cos(this.cameraRotation) * baseDistance;
-        
+        const baseDistance = Math.sqrt(cameraOffset.x * cameraOffset.x + cameraOffset.z * cameraOffset.z);
+        const rotatedX = Math.sin(controls.cameraRotation) * baseDistance;
+        const rotatedZ = Math.cos(controls.cameraRotation) * baseDistance;
+
         // 计算基础相机位置（不考虑俯仰角度）
-        const baseCameraX = this.cameraTarget.x + rotatedX;
-        const baseCameraZ = this.cameraTarget.z + rotatedZ;
-        const baseCameraY = this.cameraTarget.y + this.cameraOffset.y;
-        
+        const baseCameraX = cameraTarget.x + rotatedX;
+        const baseCameraZ = cameraTarget.z + rotatedZ;
+        const baseCameraY = cameraTarget.y + cameraOffset.y;
+
         // 应用垂直朝向（俯仰角度）
-        if (this.cameraPitch !== 0) {
+        if (controls.cameraPitch !== 0) {
             // 计算相机到目标点的水平距离
             const horizontalDistance = Math.sqrt(rotatedX * rotatedX + rotatedZ * rotatedZ);
-            
+
             // 应用俯仰角度 - 保持水平距离不变，只调整高度
-            const newY = Math.sin(this.cameraPitch) * horizontalDistance;
-            const newHorizontalDistance = Math.cos(this.cameraPitch);
+            const newY = Math.sin(controls.cameraPitch) * horizontalDistance;
+            const newHorizontalDistance = Math.cos(controls.cameraPitch);
             
             // 重新计算相机位置，保持水平方向不变
-            this.camera.position.x = this.cameraTarget.x + rotatedX * newHorizontalDistance;
-            this.camera.position.z = this.cameraTarget.z + rotatedZ * newHorizontalDistance;
-            this.camera.position.y = this.cameraTarget.y + newY;
+            this.camera.position.x = cameraTarget.x + rotatedX * newHorizontalDistance;
+            this.camera.position.z = cameraTarget.z + rotatedZ * newHorizontalDistance;
+            this.camera.position.y = cameraTarget.y + newY;
         } else {
             // 没有俯仰角度时，使用基础位置
             this.camera.position.x = baseCameraX;
@@ -258,6 +188,7 @@ class App {
      */
     onMouseMove(event) {
         if (!this.isDragging) return;
+        const { controls, cameraOffset } = this.controlsPanel;
         
         const currentMousePosition = new THREE.Vector2(event.clientX, event.clientY);
         const delta = currentMousePosition.clone().sub(this.lastMousePosition);
@@ -268,24 +199,24 @@ class App {
         const moveZ = -delta.y * moveSpeed;
         
         // 根据水平移动调整相机旋转角度
-        this.cameraRotation += delta.x * 0.01; // 水平拖拽时相机会转向
+        controls.cameraRotation += delta.x * 0.01; // 水平拖拽时相机会转向
         
         // 计算相机的新位置 - 考虑旋转角度
-        const baseDistance = Math.sqrt(this.cameraOffset.x * this.cameraOffset.x + this.cameraOffset.z * this.cameraOffset.z);
-        const rotatedX = Math.sin(this.cameraRotation) * baseDistance;
-        const rotatedZ = Math.cos(this.cameraRotation) * baseDistance;
+        const baseDistance = Math.sqrt(cameraOffset.x * cameraOffset.x + cameraOffset.z * cameraOffset.z);
+        const rotatedX = Math.sin(controls.cameraRotation) * baseDistance;
+        const rotatedZ = Math.cos(controls.cameraRotation) * baseDistance;
         
         // 关键修复：根据相机的当前朝向计算移动方向
         // 当相机朝向某个方向时，向下拖拽（delta.y > 0）应该让相机沿着该方向前进
         // 当相机朝向相反方向时，向下拖拽应该让相机沿着相反方向前进
         
         // 计算相机的前进方向向量
-        const forwardX = -Math.sin(this.cameraRotation); // 相机的前进方向X分量
-        const forwardZ = -Math.cos(this.cameraRotation); // 相机的前进方向Z分量
+        const forwardX = -Math.sin(controls.cameraRotation); // 相机的前进方向X分量
+        const forwardZ = -Math.cos(controls.cameraRotation); // 相机的前进方向Z分量
         
         // 计算相机的右方向向量（垂直于前进方向）
-        const rightX = Math.cos(this.cameraRotation);  // 相机的右方向X分量
-        const rightZ = -Math.sin(this.cameraRotation); // 相机的右方向Z分量
+        const rightX = Math.cos(controls.cameraRotation);  // 相机的右方向X分量
+        const rightZ = -Math.sin(controls.cameraRotation); // 相机的右方向Z分量
         
         // 将屏幕移动转换为相机朝向的移动
         // delta.y > 0 (向下拖拽) -> 沿着相机前进方向移动
@@ -313,7 +244,7 @@ class App {
         
         // 调试信息 - 显示相机朝向和移动方向
         if (Math.abs(delta.x) > 5 || Math.abs(delta.y) > 5) { // 只在明显移动时显示
-            console.log(`相机控制: 旋转角度=${(this.cameraRotation * 180 / Math.PI).toFixed(1)}°, 前进方向=(${forwardX.toFixed(2)}, ${forwardZ.toFixed(2)}), 屏幕移动=(${delta.x.toFixed(1)}, ${delta.y.toFixed(1)}), 世界移动=(${worldMoveX.toFixed(1)}, ${worldMoveZ.toFixed(1)})`);
+            console.log(`相机控制: 旋转角度=${(controls.cameraRotation * 180 / Math.PI).toFixed(1)}°, 前进方向=(${forwardX.toFixed(2)}, ${forwardZ.toFixed(2)}), 屏幕移动=(${delta.x.toFixed(1)}, ${delta.y.toFixed(1)}), 世界移动=(${worldMoveX.toFixed(1)}, ${worldMoveZ.toFixed(1)})`);
         }
         
         this.lastMousePosition.copy(currentMousePosition);
@@ -332,19 +263,20 @@ class App {
      * 鼠标滚轮事件 - 缩放
      */
     onWheel(event) {
+        const { cameraOffset } = this.controlsPanel;
         const zoomSpeed = 0.1;
         const zoom = event.deltaY > 0 ? 1 + zoomSpeed : 1 - zoomSpeed;
         
         // 调整相机高度和距离，保持平行视角
-        this.cameraOffset.y *= zoom;
-        this.cameraOffset.z *= zoom;
-        this.cameraOffset.y = Math.max(100, Math.min(400, this.cameraOffset.y)); // 调整高度范围，从50-300改为100-400
-        this.cameraOffset.z = Math.max(150, Math.min(500, this.cameraOffset.z)); // 调整距离范围，从100-400改为150-500
+        cameraOffset.y *= zoom;
+        cameraOffset.z *= zoom;
+        cameraOffset.y = Math.max(100, Math.min(400, cameraOffset.y)); // 调整高度范围，从50-300改为100-400
+        cameraOffset.z = Math.max(150, Math.min(500, cameraOffset.z)); // 调整距离范围，从100-400改为150-500
         
         // 更新相机位置
-        this.camera.position.x = this.cameraTarget.x + this.cameraOffset.x;
-        this.camera.position.y = this.cameraTarget.y + this.cameraOffset.y;
-        this.camera.position.z = this.cameraTarget.z + this.cameraOffset.z;
+        this.camera.position.x = this.cameraTarget.x + cameraOffset.x;
+        this.camera.position.y = this.cameraTarget.y + cameraOffset.y;
+        this.camera.position.z = this.cameraTarget.z + cameraOffset.z;
         
         // 应用垂直朝向（俯仰角度）
         this.updateCameraFromControls();
@@ -368,6 +300,7 @@ class App {
      */
     onTouchMove(event) {
         if (!this.isDragging || event.touches.length !== 1) return;
+        const { controls, cameraOffset } = this.controlsPanel;
         
         const currentMousePosition = new THREE.Vector2(event.touches[0].clientX, event.touches[0].clientY);
         const delta = currentMousePosition.clone().sub(this.lastMousePosition);
@@ -378,24 +311,24 @@ class App {
         const moveZ = -delta.y * moveSpeed;
         
         // 根据水平移动调整相机旋转角度
-        this.cameraRotation += delta.x * 0.01; // 水平拖拽时相机会转向
+        controls.cameraRotation += delta.x * 0.01; // 水平拖拽时相机会转向
         
         // 计算相机的新位置 - 考虑旋转角度
-        const baseDistance = Math.sqrt(this.cameraOffset.x * this.cameraOffset.x + this.cameraOffset.z * this.cameraOffset.z);
-        const rotatedX = Math.sin(this.cameraRotation) * baseDistance;
-        const rotatedZ = Math.cos(this.cameraRotation) * baseDistance;
+        const baseDistance = Math.sqrt(cameraOffset.x * cameraOffset.x + cameraOffset.z * cameraOffset.z);
+        const rotatedX = Math.sin(controls.cameraRotation) * baseDistance;
+        const rotatedZ = Math.cos(controls.cameraRotation) * baseDistance;
         
         // 关键修复：根据相机的当前朝向计算移动方向
         // 当相机朝向某个方向时，向下拖拽（delta.y > 0）应该让相机沿着该方向前进
         // 当相机朝向相反方向时，向下拖拽应该让相机沿着相反方向前进
         
         // 计算相机的前进方向向量
-        const forwardX = -Math.sin(this.cameraRotation); // 相机的前进方向X分量
-        const forwardZ = -Math.cos(this.cameraRotation); // 相机的前进方向Z分量
+        const forwardX = -Math.sin(controls.cameraRotation); // 相机的前进方向X分量
+        const forwardZ = -Math.cos(controls.cameraRotation); // 相机的前进方向Z分量
         
         // 计算相机的右方向向量（垂直于前进方向）
-        const rightX = Math.cos(this.cameraRotation);  // 相机的右方向X分量
-        const rightZ = -Math.sin(this.cameraRotation); // 相机的右方向Z分量
+        const rightX = Math.cos(controls.cameraRotation);  // 相机的右方向X分量
+        const rightZ = -Math.sin(controls.cameraRotation); // 相机的右方向Z分量
         
         // 将屏幕移动转换为相机朝向的移动
         // delta.y > 0 (向下拖拽) -> 沿着相机前进方向移动
@@ -423,7 +356,7 @@ class App {
         
         // 调试信息 - 显示相机朝向和移动方向
         if (Math.abs(delta.x) > 5 || Math.abs(delta.y) > 5) { // 只在明显移动时显示
-            console.log(`触摸控制: 旋转角度=${(this.cameraRotation * 180 / Math.PI).toFixed(1)}°, 前进方向=(${forwardX.toFixed(2)}, ${forwardZ.toFixed(2)}), 屏幕移动=(${delta.x.toFixed(1)}, ${delta.y.toFixed(1)}), 世界移动=(${worldMoveX.toFixed(1)}, ${worldMoveZ.toFixed(1)})`);
+            console.log(`触摸控制: 旋转角度=${(controls.cameraRotation * 180 / Math.PI).toFixed(1)}°, 前进方向=(${forwardX.toFixed(2)}, ${forwardZ.toFixed(2)}), 屏幕移动=(${delta.x.toFixed(1)}, ${delta.y.toFixed(1)}), 世界移动=(${worldMoveX.toFixed(1)}, ${worldMoveZ.toFixed(1)})`);
         }
         
         this.lastMousePosition.copy(currentMousePosition);

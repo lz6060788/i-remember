@@ -31,19 +31,19 @@ export class Controls {
         // 创建GUI实例
         this.gui = new GUI();
         this.gui.title('控制面板');
-        
+
         // 设置GUI位置和样式
         this.gui.domElement.style.position = 'fixed';
         this.gui.domElement.style.top = '20px';
         this.gui.domElement.style.right = '20px';
         this.gui.domElement.style.zIndex = '1000';
-        
+
         this.setupCameraControls();
         this.setupParticleSystemControls();
         this.setupChunkControls();
         this.setupVisualEffectsControls();
         this.setupStatsDisplay();
-        
+
         // 启动统计信息更新
         this.startStatsUpdate();
     }
@@ -80,19 +80,20 @@ export class Controls {
         
         // 相机距离控制
         this.controls.cameraDistance = this.cameraOffset.z;
-        cameraFolder.add(this.controls, 'cameraDistance', 150, 800, 10)
+        cameraFolder.add(this.controls, 'cameraDistance', 0, 800, 10)
             .name('相机距离')
             .onChange((value) => {
                 this.updateCameraDistance(value);
             });
         
         // 相机FOV控制
-        this.controls.cameraFOV = this.camera.fov;
-        cameraFolder.add(this.controls, 'cameraFOV', 30, 90, 1)
-            .name('视野角度')
-            .onChange((value) => {
-                this.updateCameraFOV(value);
-            });
+        // this.controls.cameraFOV = this.camera.fov;
+        // cameraFolder.add(this.controls, 'cameraFOV', 15, 90, 1)
+        //     .name('视野角度')
+        //     .onChange((value) => {
+        //         console.log('视野角度1', value);
+        //         this.updateCameraFOV(value);
+        //     });
         
         cameraFolder.open();
     }
@@ -113,7 +114,7 @@ export class Controls {
         
         // 波浪强度控制
         this.controls.waveStrength = this.particleSystem.params.waveStrength;
-        particleFolder.add(this.controls, 'waveStrength', 1.5, 3.0, 0.1)
+        particleFolder.add(this.controls, 'waveStrength', 0.1, 3.0, 0.1)
             .name('波浪强度')
             .onChange((value) => {
                 this.particleSystem.updateParams({ waveStrength: value });
@@ -292,17 +293,6 @@ export class Controls {
     updateCameraRotation(rotation) {
         // 更新内部值
         this.controls.cameraRotation = rotation;
-        // 直接更新相机位置
-        if (this.camera && this.cameraTarget) {
-            // 计算新的相机位置
-            const baseDistance = Math.sqrt(this.cameraOffset.x * this.cameraOffset.x + this.cameraOffset.z * this.cameraOffset.z);
-            const rotatedX = Math.sin(rotation) * baseDistance;
-            const rotatedZ = Math.cos(rotation) * baseDistance;
-            
-            this.camera.position.x = this.cameraTarget.x + rotatedX;
-            this.camera.position.z = this.cameraTarget.z + rotatedZ;
-            this.camera.lookAt(this.cameraTarget);
-        }
         // 触发相机更新回调
         if (this.onCameraUpdate) {
             this.onCameraUpdate();
@@ -315,27 +305,6 @@ export class Controls {
     updateCameraPitch(pitch) {
         // 更新内部值
         this.controls.cameraPitch = pitch;
-        // 直接更新相机位置
-        if (this.camera && this.cameraTarget) {
-            // 计算相机到目标点的水平距离
-            const dx = this.camera.position.x - this.cameraTarget.x;
-            const dz = this.camera.position.z - this.cameraTarget.z;
-            const horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-            
-            // 应用俯仰角度
-            const normalizedX = dx / horizontalDistance;
-            const normalizedZ = dz / horizontalDistance;
-            
-            const newY = Math.sin(pitch) * horizontalDistance;
-            const newHorizontalDistance = Math.cos(pitch);
-            
-            // 重新计算相机位置
-            this.camera.position.x = this.cameraTarget.x + normalizedX * newHorizontalDistance * horizontalDistance;
-            this.camera.position.z = this.cameraTarget.z + normalizedZ * newHorizontalDistance * horizontalDistance;
-            this.camera.position.y = this.cameraTarget.y + newY;
-            
-            this.camera.lookAt(this.cameraTarget);
-        }
         // 触发相机更新回调
         if (this.onCameraUpdate) {
             this.onCameraUpdate();
@@ -349,11 +318,6 @@ export class Controls {
         // 更新内部值
         this.controls.cameraY = y;
         this.cameraOffset.y = y;
-        // 直接更新相机位置
-        if (this.camera && this.cameraTarget) {
-            this.camera.position.y = this.cameraTarget.y + y;
-            this.camera.lookAt(this.cameraTarget);
-        }
         // 触发相机更新回调
         if (this.onCameraUpdate) {
             this.onCameraUpdate();
@@ -388,13 +352,56 @@ export class Controls {
     }
 
     /**
-     * 更新相机FOV
+     * 更新相机FOV - 改为抛物线移动效果
      */
     updateCameraFOV(fov) {
-        // 相机FOV直接更新
-        if (this.camera) {
-            this.camera.fov = fov;
-            this.camera.updateProjectionMatrix();
+        console.log('更新相机FOV', fov, this.camera, this.cameraTarget);
+        // 取消直接修改FOV，改为抛物线相机移动
+        if (this.camera && this.cameraTarget) {
+            console.log(this.camera.position)
+            // 计算当前相机到目标的水平距离
+            const dx = this.camera.position.x - this.cameraTarget.x;
+            const dz = this.camera.position.z - this.cameraTarget.z;
+            const currentHorizontalDistance = Math.sqrt(dx * dx + dz * dz);
+            
+            // 计算当前相机的高度
+            const currentHeight = this.camera.position.y - this.cameraTarget.y;
+            
+            // 计算目标水平距离（基于FOV变化）
+            // 当FOV减小时，水平距离应该减小（视野拉近）
+            const fovFactor = fov / this.controls.cameraFOV;
+            const targetHorizontalDistance = currentHorizontalDistance * fovFactor;
+            
+            // 计算目标高度（略微缩小）
+            // 使用抛物线函数，当距离减小时，高度也略微减小
+            const targetHeight = currentHeight * (0.9 + fovFactor * 0.1);
+            
+            // 计算相机移动方向（保持水平方向）
+            const normalizedX = dx / currentHorizontalDistance;
+            const normalizedZ = dz / currentHorizontalDistance;
+            
+            // 计算新的相机位置 - 抛物线移动
+            this.camera.position.x = this.cameraTarget.x + normalizedX * targetHorizontalDistance;
+            this.camera.position.z = this.cameraTarget.z + normalizedZ * targetHorizontalDistance;
+            this.camera.position.y = this.cameraTarget.y + targetHeight;
+            
+            // 计算新的俯仰角度，使朝向逐渐与xz平面平行
+            // 当距离减小时，俯仰角度应该减小
+            const newPitch = Math.atan2(targetHeight, targetHorizontalDistance);
+            
+            // 更新相机俯仰角度
+            this.controls.cameraPitch = newPitch;
+            
+            // 相机朝向目标点，保持屏幕与抛物线垂直
+            this.camera.lookAt(this.cameraTarget);
+            
+            // 更新相机偏移量
+            this.cameraOffset.y = targetHeight;
+            
+            // 触发相机更新回调
+            if (this.onCameraUpdate) {
+                this.onCameraUpdate();
+            }
         }
     }
 
@@ -524,7 +531,7 @@ export class Controls {
             waveStrength: 1.0,
             terrainScale: 0.01,
             terrainAmplitude: 100.0,
-            terrainOctaves: 3,
+            terrainOctaves: 1,
             chunkSize: 180,
             particlesPerChunk: 180,
             loadDistance: 450,

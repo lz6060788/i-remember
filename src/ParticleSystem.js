@@ -18,7 +18,7 @@ export class ParticleSystem {
             waveStrength: 1.5,
             terrainScale: 0.004,        // 地形缩放
             terrainAmplitude: 120,    // 地形振幅
-            terrainOctaves: 4,          // 噪声八度
+            terrainOctaves: 1,          // 噪声八度
             fade: 1.0,
             fov: 120,
             d: 0.5,
@@ -32,7 +32,7 @@ export class ParticleSystem {
         this.chunkSize = 200;           // 进一步增加区块大小，从180增加到200，减少边界感
         this.chunkGridSize = 15;        // 大幅增加区块网格大小，从11x11增加到15x15=225个区块
         this.particlesPerChunk = 1000;   // 增加每个区块的粒子数量，从180增加到200
-        this.loadDistance = 800;        // 大幅增加加载距离，从450增加到800，确保更远的预加载
+        this.loadDistance = 400;        // 大幅增加加载距离，从450增加到800，确保更远的预加载
         this.unloadDistance = 1200;     // 大幅增加卸载距离，从600增加到1200，避免频繁加载/卸载
         
         // 区块管理
@@ -315,7 +315,7 @@ export class ParticleSystem {
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
                 
                 // 粒子大小 - 随机化大小以显示光晕效果
-                float baseSize = 1.0; // 基础大小
+                float baseSize = 3.0; // 基础大小
                 float heightSize = smoothstep(0.0, 100.0, height) * 0.5; // 高度影响
                 float distanceSize = 3000.0 / max(distanceToCamera, 1.0);
                 
@@ -553,45 +553,6 @@ export class ParticleSystem {
         
         // 需要加载的区块 - 确保覆盖所有方向，包括对角线方向
         const chunksToLoad = [];
-        
-        // 方法1：增强圆形加载模式 - 确保所有方向都有均匀覆盖，增加加载半径
-        const enhancedLoadRadius = Math.ceil(loadRadius * 1.5); // 增加50%的加载半径
-        for (let x = currentChunkX - enhancedLoadRadius; x <= currentChunkX + enhancedLoadRadius; x++) {
-            for (let z = currentChunkZ - enhancedLoadRadius; z <= currentChunkZ + enhancedLoadRadius; z++) {
-                // 计算到中心区块的距离
-                const distance = Math.sqrt((x - currentChunkX) ** 2 + (z - currentChunkZ) ** 2);
-                if (distance <= enhancedLoadRadius) {
-                    chunksToLoad.push({ x, z });
-                }
-            }
-        }
-        
-        // 方法2：强制十字形覆盖 - 确保X轴和Z轴方向都有足够的区块
-        const crossLoadRadius = Math.ceil(loadRadius * 2.5); // 十字形加载半径增加150%
-        
-        // 强制加载X轴方向（左右方向）的区块 - 创建一条完整的X轴线
-        for (let x = currentChunkX - crossLoadRadius; x <= currentChunkX + crossLoadRadius; x++) {
-            // 在X轴上的每个位置，都加载一定范围的Z轴区块
-            const zRange = Math.ceil(loadRadius * 1.5); // Z轴范围为基础半径的150%
-            for (let z = currentChunkZ - zRange; z <= currentChunkZ + zRange; z++) {
-                const alreadyPlanned = chunksToLoad.some(chunk => chunk.x === x && chunk.z === z);
-                if (!alreadyPlanned) {
-                    chunksToLoad.push({ x, z });
-                }
-            }
-        }
-        
-        // 强制加载Z轴方向（前后方向）的区块 - 创建一条完整的Z轴线
-        for (let z = currentChunkZ - crossLoadRadius; z <= currentChunkZ + crossLoadRadius; z++) {
-            // 在Z轴上的每个位置，都加载一定范围的X轴区块
-            const xRange = Math.ceil(loadRadius * 1.5); // X轴范围为基础半径的150%
-            for (let x = currentChunkX - xRange; x <= currentChunkX + xRange; x++) {
-                const alreadyPlanned = chunksToLoad.some(chunk => chunk.x === x && chunk.z === z);
-                if (!alreadyPlanned) {
-                    chunksToLoad.push({ x, z });
-                }
-            }
-        }
         
         // 基于移动方向的智能预加载
         if (moveDirection.x !== 0 || moveDirection.z !== 0) {
