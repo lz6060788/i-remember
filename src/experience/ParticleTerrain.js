@@ -1,17 +1,25 @@
 import * as THREE from 'three';
 
 const vertexShader = /* glsl */ `
-  uniform float uTime;
-  uniform float uZoom;
-  uniform float uIntegrity;
+  uniform float uReveal;
+  uniform float uFloatTime;
+  uniform vec3 uCameraVector;
+  uniform vec3 uCenter;
+  uniform float uFov;
+  uniform float uFade;
+  uniform float uSkip;
+  uniform float uHeightPower;
+  uniform float uAmount;
+  uniform float uDistanceStep;
   uniform float uPixelRatio;
-  attribute float aSeed;
-  attribute float aScale;
-  varying float vAlpha;
-  varying float vGlow;
-  varying vec3 vColor;
+  attribute vec2 aBatchOffset;
+  attribute float aBatchSkip;
+
+  varying float vParticleAlpha;
+  varying float vAlphaIntensity;
 
   const float PI = 3.14159265358979323846264;
+  const float D2R = PI / 180.0;
 
   vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
   vec2 mod289(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
@@ -19,99 +27,151 @@ const vertexShader = /* glsl */ `
 
   float snoise(vec2 v) {
     const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
-    vec2 i  = floor(v + dot(v, C.yy));
+    vec2 i = floor(v + dot(v, C.yy));
     vec2 x0 = v - i + dot(i, C.xx);
     vec2 i1 = x0.x > x0.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
     vec4 x12 = x0.xyxy + C.xxzz;
     x12.xy -= i1;
     i = mod289(i);
     vec3 p = permute(permute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
-    vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy), dot(x12.zw,x12.zw)), 0.0);
-    m = m*m; m = m*m;
+    vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+    m = m * m;
+    m = m * m;
     vec3 x = 2.0 * fract(p * C.www) - 1.0;
     vec3 h = abs(x) - 0.5;
     vec3 ox = floor(x + 0.5);
     vec3 a0 = x - ox;
-    m *= 1.79284291400159 - 0.85373472095314 * (a0*a0 + h*h);
+    m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
     vec3 g;
     g.x = a0.x * x0.x + h.x * x0.y;
     g.yz = a0.yz * vec2(x12.x, x12.z) + h.yz * vec2(x12.y, x12.w);
     return 130.0 * dot(m, g);
   }
 
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+  float clampNorm(float value, float minValue, float maxValue) {
+    return clamp((value - minValue) / (maxValue - minValue), 0.0, 1.0);
+  }
+
+  float clampedNoise(vec2 point) {
+    return clamp(snoise(point), 0.0, 1.0);
+  }
 
   void main() {
-    vec4 world = modelMatrix * vec4(position, 1.0);
-    vec2 anchor = world.xz;
+    // The source geometry contains only a monotonically increasing index.
+    // All visible coordinates are reconstructed in the vertex shader.
+    float index = position.x + uSkip + aBatchSkip;
+    float logIndex = log2(max(index, 1.0));
+    float radiusLevel = floor(logIndex);
+    float radius = pow(max(radiusLevel, 0.0), 1.5) * uDistanceStep;
+    radius += sin(index * 0.1) * uDistanceStep * 2.0;
 
-    // Break the underlying stratified sampling before any height calculation.
-    // The original experience used noisy reference positions rather than a
-    // visibly regular x/z lattice.
-    world.x += snoise(anchor * 0.0041 + vec2(17.3, 4.9)) * 7.2;
-    world.z += snoise(anchor * 0.0047 + vec2(41.8, 9.2)) * 7.2;
-    world.x += snoise(anchor * 0.023 + vec2(5.2, 31.7)) * 2.2;
-    world.z += snoise(anchor * 0.019 + vec2(73.1, 2.4)) * 2.2;
-    vec2 p = world.xz;
+    float cameraAngle = atan(uCameraVector.z, uCameraVector.x);
+    float angle = (fract(logIndex) * D2R - 0.5 * D2R) * uFov - cameraAngle - PI * 0.5;
+    float centerRatio = 1.0 - abs(1.0 - fract(logIndex) * 2.0);
 
-    float nLarge = snoise(p * 0.00062 + 31.0) * 0.5 + snoise(p * 0.00135 + 4.0) * 0.5;
-    float nDetail = snoise(p * 0.015 + 7.0) * 0.36 + snoise(p * 0.085 + 2.0) * 0.18;
-    float density = nLarge - nDetail + snoise(p * 0.003 + 19.0) * 0.3;
-    float presence = smoothstep(-0.24, 0.22, density);
+    vec3 referencePosition = vec3(
+      sin(angle) * radius,
+      0.0,
+      cos(angle) * radius
+    ) + uCenter + vec3(aBatchOffset.x, 0.0, aBatchOffset.y);
 
-    float terrain = snoise(p * 0.00058 + 32.0) * -92.0 + snoise(p * 0.0013 + 4.0) * -46.0;
-    terrain += snoise(p * 0.19 + 12.0) * 9.0;
-    world.y += terrain;
+    // Direct modern port of the archived fixed-position density field.
+    float fixedPositionNoise = (snoise(referencePosition.xz * 0.1) + snoise(referencePosition.xz * 0.005)) * 0.5;
+    fixedPositionNoise = 1.0 - (cos(fixedPositionNoise * PI) + 1.0) * 0.5
+      - snoise(referencePosition.xz * 0.1)
+      - snoise(referencePosition.xz * 0.03);
+    fixedPositionNoise -= snoise(referencePosition.xz * 0.003 + 2.1) * 1.5
+      + snoise(referencePosition.xz * 0.3 + 1.1)
+      + snoise(referencePosition.xz * 0.001 + 1.1);
+    fixedPositionNoise *= 0.5;
 
-    // Slow coherent drift plus a private phase for every particle. This is
-    // positional breathing, not merely an opacity flicker.
-    float breathSpeed = mix(0.34, 0.68, aSeed);
-    float privateBreath = sin(uTime * breathSpeed + aSeed * PI * 2.0);
-    float privateBreathB = cos(uTime * (breathSpeed * 0.73) + aSeed * 17.0);
-    float fieldBreath = snoise(p * 0.0018 + vec2(uTime * 0.018, -uTime * 0.014));
-    float moveEnvelope = mix(0.62, 1.0, smoothstep(0.04, 0.72, uZoom));
-    float drift = mix(3.0, 10.5, aScale) * moveEnvelope;
-    world.x += (privateBreath * 0.72 + fieldBreath * 0.28) * drift;
-    world.z += (privateBreathB * 0.68 - fieldBreath * 0.32) * drift;
-    world.y += fieldBreath * 6.5 + privateBreath * mix(2.5, 7.5, aScale) * moveEnvelope;
+    float heightOffset = snoise(referencePosition.xz * 0.0013 + 4.0) * -40.0
+      + snoise(referencePosition.xz * 0.0006 + 32.0) * -90.0;
+    vec3 particlePosition = vec3(
+      (snoise(referencePosition.xz * 0.3) - 0.5) * 8.0,
+      heightOffset + snoise(referencePosition.xz * 200.0 + 12.0) * 10.0,
+      (snoise(referencePosition.xz * 0.4) - 0.5) * 8.0
+    );
 
-    vec4 view = viewMatrix * world;
-    float distanceToCamera = length(view.xyz);
-    float blinkSeed = aSeed;
-    float blink = 0.78 + 0.22 * sin(uTime * (0.35 + blinkSeed * 1.25) + blinkSeed * 31.0);
+    float revealStart = clampedNoise(referencePosition.xz * 213.0 + 123.0) * 0.2;
+    float animation = clampNorm(uReveal, revealStart, 1.0);
+    float moveAnimation = pow(
+      clampNorm(animation, 0.1, 1.0),
+      1.0 + clampedNoise(referencePosition.xz * 23.0 + 3.0) * 1.2
+    );
+
+    particlePosition.x += referencePosition.x + sin(moveAnimation * 4.0 + radius) * 5.0;
+    float heightVariation = sin(
+      (angle + radius) * 30.0
+      + cos((angle + radius) * 20.0 + moveAnimation * angle)
+    ) * 0.06;
+    particlePosition.y += moveAnimation
+      * pow(max(abs(radius), 0.001), uHeightPower + heightVariation)
+      * (0.1 + clampedNoise(referencePosition.xz * 311.0 + 1.0) * abs(radius) / 1000.0)
+      * (0.2 + clampedNoise(referencePosition.xz * 3.0 + 1.0)
+        * mix(0.2, 0.8, pow(centerRatio, 15.0)));
+    particlePosition.z += referencePosition.z + cos(moveAnimation * 3.0 + radius - 2.1) * 5.0;
+
+    // Independent X/Y/Z phases reproduce the source's radius-scaled breath.
+    particlePosition.x += radius * 0.01
+      * sin(uFloatTime * (0.5 + clampedNoise(referencePosition.xz * 82.0 + 53.0) * 0.5) * 0.01 + 12.0)
+      * moveAnimation;
+    particlePosition.y += radius * 0.01
+      * sin(uFloatTime * (0.5 + clampedNoise(referencePosition.xz * 73.0 + 184.0) * 0.5) * 0.01 + 72.0)
+      * moveAnimation;
+    particlePosition.z += radius * 0.01
+      * sin(uFloatTime * (0.5 + clampedNoise(referencePosition.xz * 92.0 + 25.0) * 0.5) * 0.01 + 19.0)
+      * moveAnimation;
+
+    vec4 modelViewPosition = viewMatrix * vec4(particlePosition, 1.0);
+    float distanceToCamera = length(modelViewPosition.xyz);
     float fog = 1.0 - smoothstep(1050.0, 2850.0, distanceToCamera);
 
-    vAlpha = presence * fog * uIntegrity * mix(0.34, 1.0, clamp(density + 0.35, 0.0, 1.0));
-    vAlpha *= smoothstep(0.075, 0.16, aSeed);
-    vAlpha *= mix(0.82, 1.0, blink);
-    vGlow = clamp(density + 0.65, 0.0, 1.0) * mix(0.88, 1.12, privateBreath * 0.5 + 0.5);
+    float sourceDensityFactor = clamp(
+      pow(5.0, clamp(fixedPositionNoise, 0.0, 1.0)),
+      0.0,
+      1.0
+    );
+    vParticleAlpha = mix(0.3, 1.0, pow(centerRatio, 3.0))
+      * sourceDensityFactor
+      * smoothstep(0.0, 0.1, animation)
+      * uFade
+      * fog;
+    vParticleAlpha *= 1.0 - step(uAmount, position.x);
 
-    vec3 ivory = vec3(1.0, 0.96, 0.86);
-    vec3 amber = vec3(0.99, 0.45, 0.08);
-    vec3 ember = vec3(0.72, 0.16, 0.055);
-    float warmth = clamp(density * 0.62 + 0.48, 0.0, 1.0);
-    float emberPatch = smoothstep(0.5, 0.86, snoise(p * 0.0028 + 60.0));
-    vColor = mix(mix(ivory, amber, warmth), ember, emberPatch * 0.28);
+    float sizeNoise = max(0.18, mix(0.4, 1.0, clamp(fixedPositionNoise, 0.0, 1.0)));
+    float pointSize = 4000.0 / max(distanceToCamera, 1.0)
+      * mix(1.0, 3.0, moveAnimation)
+      * sizeNoise
+      * uPixelRatio;
+    gl_PointSize = clamp(pointSize, 0.0, 64.0 * uPixelRatio);
+    gl_Position = projectionMatrix * modelViewPosition;
 
-    gl_PointSize = mix(620.0, 4300.0, pow(uZoom, 2.05)) / max(distanceToCamera, 1.0);
-    gl_PointSize *= 5.45 * uPixelRatio * mix(0.56, 1.42, aScale) * mix(0.76, 1.06, blink);
-    gl_Position = projectionMatrix * view;
+    vAlphaIntensity = mix(
+      1.0,
+      2.0,
+      animation
+        + sin(uFloatTime * (0.5 + clampedNoise(referencePosition.xz * 132.0 + 25.0) * 0.5) * 0.01 + 13.0) * 0.6
+    );
   }
 `;
 
 const fragmentShader = /* glsl */ `
   precision highp float;
-  varying float vAlpha;
-  varying float vGlow;
-  varying vec3 vColor;
+  varying float vParticleAlpha;
+  varying float vAlphaIntensity;
 
   void main() {
-    float distanceToCenter = length(gl_PointCoord - 0.5) * 2.0;
-    float core = 1.0 - smoothstep(0.0, 0.24, distanceToCenter);
-    float halo = (1.0 - smoothstep(0.18, 1.0, distanceToCenter)) * 0.44;
-    float alpha = (core + halo) * vAlpha;
-    if (alpha < 0.008) discard;
-    vec3 color = mix(vColor, vec3(1.0, 0.83, 0.55), halo * vGlow * 0.38);
+    float distanceToCenter = length(gl_PointCoord.xy - 0.5) * 2.0;
+    float alpha = (step(0.0, distanceToCenter) - step(0.25, distanceToCenter))
+      * mix(1.0, 0.4, distanceToCenter / 0.25);
+    alpha += (step(0.25, distanceToCenter) - step(0.3, distanceToCenter))
+      * mix(0.4, 0.15, (distanceToCenter - 0.25) / 0.05);
+    alpha += (step(0.3, distanceToCenter) - step(1.0, distanceToCenter))
+      * mix(0.15, 0.0, (distanceToCenter - 0.3) / 0.7);
+    alpha = pow(abs(alpha), max(vAlphaIntensity, 0.1)) * vParticleAlpha;
+    if (alpha < 0.004) discard;
+    vec3 color = mix(vec3(1.0), vec3(252.0, 132.0, 3.0) / 255.0, distanceToCenter);
     gl_FragColor = vec4(color, alpha);
   }
 `;
@@ -119,17 +179,26 @@ const fragmentShader = /* glsl */ `
 export class ParticleTerrain {
   constructor(scene, { mobile = false } = {}) {
     this.scene = scene;
-    this.tileSize = 1850;
-    this.gridCount = mobile ? 112 : 158;
-    this.tiles = [];
-    this.centerTile = new THREE.Vector2(Number.NaN, Number.NaN);
+    this.pointsPerBatch = mobile ? 16383 : 32767;
+    this.batchCount = 9;
+    this.batchSpacing = mobile ? 470 : 560;
+    this.count = this.pointsPerBatch * this.batchCount;
+    this.reveal = 0;
+    this.cameraVector = new THREE.Vector3(0, 0, 1);
     this.geometry = this.createGeometry();
     this.material = new THREE.ShaderMaterial({
       uniforms: {
-        uTime: { value: 0 },
-        uZoom: { value: 0 },
-        uIntegrity: { value: 0 },
-        uPixelRatio: { value: Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.8) },
+        uReveal: { value: 0 },
+        uFloatTime: { value: 0 },
+        uCameraVector: { value: this.cameraVector.clone() },
+        uCenter: { value: new THREE.Vector3() },
+        uFov: { value: 100 },
+        uFade: { value: 0 },
+        uSkip: { value: 1 },
+        uHeightPower: { value: 0.62 },
+        uAmount: { value: this.pointsPerBatch },
+        uDistanceStep: { value: 24 },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, mobile ? 1.2 : 1.65) },
       },
       vertexShader,
       fragmentShader,
@@ -139,69 +208,60 @@ export class ParticleTerrain {
       blending: THREE.AdditiveBlending,
       toneMapped: false,
     });
-    this.createTiles();
+    this.points = new THREE.Points(this.geometry, this.material);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = -2;
+    this.points.name = 'original-particle-field';
+    this.scene.add(this.points);
   }
 
   createGeometry() {
-    const count = this.gridCount;
-    const positions = new Float32Array(count * count * 3);
-    const seeds = new Float32Array(count * count);
-    const scales = new Float32Array(count * count);
-    const spacing = this.tileSize / count;
-    let cursor = 0;
+    const positions = new Float32Array(this.count * 3);
+    const batchOffsets = new Float32Array(this.count * 2);
+    const batchSkips = new Float32Array(this.count);
     let particle = 0;
-    const random = (x, z, salt) => {
-      const value = Math.sin((x + 1) * 127.1 + (z + 1) * 311.7 + salt * 74.7) * 43758.5453123;
-      return value - Math.floor(value);
-    };
-    for (let z = 0; z < count; z += 1) {
-      for (let x = 0; x < count; x += 1) {
-        const jitterX = (random(x, z, 1) - 0.5) * spacing * 0.96;
-        const jitterZ = (random(x, z, 2) - 0.5) * spacing * 0.96;
-        const seed = random(x, z, 3);
-        positions[cursor++] = (x + 0.5) * spacing - this.tileSize * 0.5 + jitterX;
-        positions[cursor++] = 0;
-        positions[cursor++] = (z + 0.5) * spacing - this.tileSize * 0.5 + jitterZ;
-        seeds[particle] = seed;
-        scales[particle] = 0.28 + random(x, z, 4) * 0.72;
-        particle += 1;
+    let batch = 0;
+    for (let batchZ = -1; batchZ <= 1; batchZ += 1) {
+      for (let batchX = -1; batchX <= 1; batchX += 1) {
+        for (let index = 0; index < this.pointsPerBatch; index += 1) {
+          positions[particle * 3] = index;
+          batchOffsets[particle * 2] = batchX * this.batchSpacing;
+          batchOffsets[particle * 2 + 1] = batchZ * this.batchSpacing;
+          batchSkips[particle] = batch * 17;
+          particle += 1;
+        }
+        batch += 1;
       }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
-    geometry.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
-    geometry.computeBoundingSphere();
+    geometry.setAttribute('aBatchOffset', new THREE.BufferAttribute(batchOffsets, 2));
+    geometry.setAttribute('aBatchSkip', new THREE.BufferAttribute(batchSkips, 1));
     return geometry;
   }
 
-  createTiles() {
-    for (let z = -1; z <= 1; z += 1) {
-      for (let x = -1; x <= 1; x += 1) {
-        const points = new THREE.Points(this.geometry, this.material);
-        points.frustumCulled = false;
-        points.renderOrder = -2;
-        this.tiles.push({ points, x, z });
-        this.scene.add(points);
-      }
-    }
-  }
+  update(camera, target, time, integrity) {
+    this.reveal = Math.min(1, time / 5.2);
+    this.cameraVector.set(
+      camera.position.x - target.x,
+      0,
+      camera.position.z - target.z,
+    );
+    if (this.cameraVector.lengthSq() < 0.0001) this.cameraVector.set(0, 0, 1);
+    this.cameraVector.normalize();
 
-  update(target, time, zoom, integrity) {
-    this.material.uniforms.uTime.value = time;
-    this.material.uniforms.uZoom.value = zoom;
-    this.material.uniforms.uIntegrity.value += (integrity - this.material.uniforms.uIntegrity.value) * 0.035;
-    const centerX = Math.round(target.x / this.tileSize);
-    const centerZ = Math.round(target.z / this.tileSize);
-    if (centerX === this.centerTile.x && centerZ === this.centerTile.y) return;
-    this.centerTile.set(centerX, centerZ);
-    this.tiles.forEach((tile) => {
-      tile.points.position.set((centerX + tile.x) * this.tileSize, 0, (centerZ + tile.z) * this.tileSize);
-    });
+    const uniforms = this.material.uniforms;
+    uniforms.uReveal.value = this.reveal;
+    uniforms.uFloatTime.value = time * 60;
+    uniforms.uCameraVector.value.copy(this.cameraVector);
+    uniforms.uCenter.value.set(target.x, 0, target.z);
+    uniforms.uFov.value = camera.fov;
+    const materialFade = integrity * 0.34;
+    uniforms.uFade.value += (materialFade - uniforms.uFade.value) * 0.035;
   }
 
   pulse() {
-    this.material.uniforms.uIntegrity.value = Math.max(0.15, this.material.uniforms.uIntegrity.value * 0.32);
+    this.material.uniforms.uFade.value = Math.max(0.15, this.material.uniforms.uFade.value * 0.32);
   }
 
   resize(pixelRatio) {
@@ -209,7 +269,7 @@ export class ParticleTerrain {
   }
 
   dispose() {
-    this.tiles.forEach(({ points }) => this.scene.remove(points));
+    this.scene.remove(this.points);
     this.geometry.dispose();
     this.material.dispose();
   }
