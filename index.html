@@ -1,61 +1,172 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>I-Remember 粒子系统</title>
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-        
-        body {
-            background: #000;
-            overflow: hidden;
-            font-family: 'Arial', sans-serif;
-        }
-        
-        #canvas-container {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
-        }
-        
-        .info {
-            position: fixed;
-            top: 20px;
-            left: 20px;
-            color: white;
-            z-index: 100;
-            background: rgba(0, 0, 0, 0.7);
-            padding: 15px;
-            border-radius: 8px;
-            font-size: 14px;
-            line-height: 1.5;
-        }
-        
+  <head>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='32' fill='%23070303'/%3E%3Ccircle cx='32' cy='32' r='19' fill='none' stroke='%23d7a15f' stroke-width='2'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%23fff0d8'/%3E%3C/svg%3E" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#050505" />
+    <meta
+      name="description"
+      content="I Remember — 分享记忆，让关于阿兹海默症的关注不会消失。"
+    />
+    <title>I Remember — 让记忆留下</title>
+  </head>
+  <body>
+    <main id="app" class="app is-loading" aria-live="polite">
+      <div id="scene" class="scene" aria-hidden="true"></div>
+      <div class="grain" aria-hidden="true"></div>
 
-    </style>
-</head>
-<body>
-    <div id="canvas-container"></div>
-    
-    <div class="info">
-        <h2>I-Remember 粒子系统</h2>
-        <p>拖拽鼠标来移动视角（无限拖拽）</p>
-        <p>滚轮缩放</p>
-        <p>相机角度固定，只能在地形表面移动</p>
-        <p>使用区块系统实现真正的无限地形</p>
-        <p>右侧控制面板可调整各种参数</p>
-        <button id="reset-controls" style="margin-top: 10px; padding: 8px 16px; background: #fc8403; color: white; border: none; border-radius: 4px; cursor: pointer;">重置控制</button>
-    </div>
-    
+      <section id="fallback" class="fallback" hidden>
+        <div class="fallback-brain" aria-hidden="true"></div>
+        <p>这段记忆需要 WebGL。请使用更新版本的浏览器观看。</p>
+      </section>
 
+      <section id="preloader" class="preloader" aria-label="载入体验">
+        <div class="preloader-copy">
+          <p style="--order: 0">能够说出 <em>“我记得”</em>，是多么幸运。</p>
+          <p style="--order: 1">让我们分享记忆，关注阿兹海默症。</p>
+          <p style="--order: 2">如果不再有新的记忆，</p>
+          <p style="--order: 3">这个网站也会逐渐消失。</p>
+        </div>
+        <div class="preloader-progress"><span id="progress-bar"></span></div>
+        <span id="progress-label" class="preloader-percent">0%</span>
+      </section>
 
+      <header class="header chrome" aria-label="网站页眉">
+        <div class="brand" aria-label="I Remember">
+          <span class="brand-ghost">I REMEMBER</span>
+          <span id="brand-memory" class="brand-memory">I REMEMBER</span>
+        </div>
+        <p class="header-message">
+          分享我们的记忆<br />
+          <em>别让它们悄然消失。</em>
+        </p>
+        <div class="fade-meter" aria-label="记忆消退程度">
+          <div><strong id="fade-number">13</strong><sup>%</sup></div>
+          <span>记忆正在消退</span>
+        </div>
+      </header>
+
+      <nav class="side-nav chrome" aria-label="体验导航">
+        <button id="map-button" class="map-button nav-button" type="button" aria-label="随机漫游">
+          <span class="map-orbit"><i></i><i></i><i></i></span>
+          <small>漫游记忆</small>
+        </button>
+        <button id="search-button" class="circle-button nav-button" type="button" aria-label="搜索记忆">
+          <span class="icon icon-search"></span><small>搜索记忆</small>
+        </button>
+        <button id="add-button" class="circle-button nav-button" type="button" aria-label="添加记忆">
+          <span class="icon icon-plus"></span><small>添加记忆</small>
+        </button>
+      </nav>
+
+      <section id="tutorial" class="tutorial" aria-label="操作教程">
+        <div class="tutorial-page is-visible" data-tutorial="0">
+          <span class="tutorial-gesture drag-gesture" aria-hidden="true"><i></i></span>
+          <p><em>按住并拖动</em><br />在记忆中前行</p>
+        </div>
+        <div class="tutorial-page" data-tutorial="1">
+          <span class="tutorial-gesture wheel-gesture" aria-hidden="true"><i></i></span>
+          <p><em>滚轮或双击</em><br />靠近记忆</p>
+        </div>
+        <div class="tutorial-page" data-tutorial="2">
+          <span class="tutorial-gesture click-gesture" aria-hidden="true"><i></i></span>
+          <p><em>点击一张照片</em><br />观看一段记忆</p>
+        </div>
+        <button id="skip-tutorial" class="text-button" type="button">跳过</button>
+      </section>
+
+      <section id="search-panel" class="overlay search-panel" aria-label="搜索记忆" aria-hidden="true">
+        <button class="overlay-close" type="button" data-close="search" aria-label="关闭搜索">×</button>
+        <form id="search-form" class="search-form">
+          <label for="search-input">在记忆里寻找</label>
+          <div class="search-line">
+            <input id="search-input" type="search" autocomplete="off" placeholder="一个人、地点或时刻……" />
+            <button type="submit" aria-label="开始搜索"><span class="icon icon-search"></span></button>
+          </div>
+          <div id="search-hints" class="search-hints"></div>
+          <p id="search-status" class="search-status"></p>
+        </form>
+      </section>
+
+      <section id="detail-panel" class="overlay detail-panel" aria-label="记忆详情" aria-hidden="true">
+        <button class="overlay-close" type="button" data-close="detail" aria-label="关闭记忆">×</button>
+        <div class="detail-inner">
+          <figure class="detail-figure"><img id="detail-image" alt="" /></figure>
+          <article class="detail-copy">
+            <span class="detail-kicker">我记得，</span>
+            <blockquote id="detail-text"></blockquote>
+            <p id="detail-author" class="detail-author"></p>
+            <p id="detail-date" class="detail-date"></p>
+            <div id="detail-tags" class="detail-tags"></div>
+          </article>
+        </div>
+      </section>
+
+      <section id="add-panel" class="overlay add-panel" aria-label="添加一段记忆" aria-hidden="true">
+        <button class="overlay-close" type="button" data-close="add" aria-label="关闭添加流程">×</button>
+        <div class="step-dots" aria-hidden="true"><i class="is-active"></i><i></i><i></i></div>
+        <form id="memory-form" class="memory-form">
+          <div class="memory-step is-active" data-step="0">
+            <input id="memory-image" type="file" accept="image/png,image/jpeg,image/webp" />
+            <label class="upload-orbit" for="memory-image">
+              <span class="icon icon-plus"></span>
+              <strong>上传一张照片</strong>
+              <small>把一个瞬间带回来</small>
+            </label>
+            <div id="upload-preview" class="upload-preview"></div>
+          </div>
+          <div class="memory-step" data-step="1">
+            <p class="form-prefix">我记得，</p>
+            <textarea id="memory-text" maxlength="280" placeholder="那一天、那个人、那个地方……" required></textarea>
+            <div class="form-row">
+              <input id="memory-author" type="text" maxlength="40" placeholder="你的名字" required />
+              <input id="memory-tags" type="text" maxlength="80" placeholder="标签，用逗号分隔" />
+            </div>
+          </div>
+          <div class="memory-step memory-confirm" data-step="2">
+            <span class="confirm-ring"><i></i></span>
+            <h2>谢谢你留下这段记忆。</h2>
+            <p>每一次讲述，都让这个世界多记得一点。</p>
+          </div>
+          <div class="step-actions">
+            <button id="step-back" class="step-button is-hidden" type="button">← 返回</button>
+            <button id="step-next" class="step-button" type="button">继续 →</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="info-panel" class="overlay info-panel" aria-hidden="true">
+        <button class="overlay-close" type="button" data-close="info" aria-label="关闭">×</button>
+        <article id="about-content">
+          <span class="section-number">01</span>
+          <h2>关于 I Remember</h2>
+          <p>记忆让我们成为自己。这个体验把记忆化作一片可以进入的微光，并以它们的消退隐喻阿兹海默症对人的影响。</p>
+          <p>这是依据 2019 年归档重建的非商业前端演示。历史用户内容、社交登录与捐赠接口均未恢复。</p>
+        </article>
+        <article id="credits-content" hidden>
+          <span class="section-number">02</span>
+          <h2>制作与复刻</h2>
+          <p>原作概念：CLM BBDO<br />原作数字制作：Werkstatt<br />体验复刻：Modern Three.js / WebGL</p>
+        </article>
+      </section>
+
+      <footer class="footer chrome">
+        <button class="foundation" type="button" data-info="about">
+          <span class="foundation-mark" aria-hidden="true">✣</span>
+          <span>关注阿兹海默症<br />研究与照护</span>
+        </button>
+        <div class="footer-links">
+          <button type="button" data-info="about">关于</button>
+          <button type="button" data-info="credits">制作</button>
+          <a href="https://www.frm.org/" target="_blank" rel="noreferrer">支持研究</a>
+          <button id="sound-button" class="sound-button" type="button" aria-label="开启声音"><i></i><i></i><i></i></button>
+        </div>
+      </footer>
+
+      <div id="cursor" class="cursor" aria-hidden="true"><span></span></div>
+      <div id="toast" class="toast" role="status"></div>
+    </main>
     <script type="module" src="/src/main.js"></script>
-</body>
+  </body>
 </html>
