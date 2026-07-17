@@ -100,8 +100,8 @@ button { border: 0; background: none; }
 @keyframes drag{50%{transform:translate(22px,17px)}}@keyframes wheel{50%{transform:translateY(13px)}}@keyframes click{to{transform:scale(3);opacity:0}}
 .text-button { position:absolute; left:50%; bottom:66px; transform:translateX(-50%); color:rgba(255,255,255,.45); font-size:11px; letter-spacing:.18em; cursor:pointer; pointer-events:auto; }
 
-.overlay { position:absolute; inset:0; z-index:18; display:grid; place-items:center; opacity:0; visibility:hidden; background:rgba(4,4,4,.3); backdrop-filter:blur(0); transition:opacity .5s ease, visibility .5s, backdrop-filter .7s; }
-.overlay.is-visible { opacity:1; visibility:visible; backdrop-filter:blur(7px); }
+.overlay { position:absolute; inset:0; z-index:18; display:grid; place-items:center; opacity:0; visibility:hidden; pointer-events:none; background:rgba(4,4,4,.3); backdrop-filter:blur(0); transition:opacity .5s ease, visibility .5s, backdrop-filter .7s; }
+.overlay.is-visible { opacity:1; visibility:visible; pointer-events:auto; backdrop-filter:blur(7px); }
 .overlay-close { position:absolute; right:47px; top:38px; z-index:3; width:44px; height:44px; border:1px solid rgba(255,255,255,.3); border-radius:50%; color:rgba(255,255,255,.7); font:26px/1 Arial,sans-serif; cursor:pointer; transition:.25s; }
 .overlay-close:hover { color:white; border-color:white; transform:rotate(90deg); }
 
@@ -134,8 +134,8 @@ button { border: 0; background: none; }
 
 .add-panel { background:rgba(4,4,4,.72); }
 .memory-form { position:relative; width:min(680px,82vw); height:min(520px,70vh); }
-.memory-step { position:absolute; inset:0 0 70px; display:grid; place-items:center; opacity:0; visibility:hidden; transform:translateX(45px); transition:.55s cubic-bezier(.2,.7,.2,1); }
-.memory-step.is-active { opacity:1; visibility:visible; transform:none; }
+.memory-step { position:absolute; inset:0 0 70px; display:grid; place-items:center; opacity:0; visibility:hidden; pointer-events:none; transform:translateX(45px); transition:.55s cubic-bezier(.2,.7,.2,1); }
+.memory-step.is-active { opacity:1; visibility:visible; pointer-events:auto; transform:none; }
 .step-dots { position:absolute; top:45px; left:50%; display:flex; gap:15px; transform:translateX(-50%); }
 .step-dots i { width:5px; height:5px; border-radius:50%; background:rgba(255,255,255,.15); transition:.3s; }.step-dots i.is-active{background:white;box-shadow:0 0 8px white}
 #memory-image { position:absolute; width:1px; height:1px; opacity:0; }

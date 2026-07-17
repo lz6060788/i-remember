@@ -53,6 +53,7 @@ function setCursorHover(hovered) {
 
 function showOverlay(panel, name) {
   if (activeOverlay && activeOverlay !== panel) hideOverlay(activeOverlay, false);
+  panel.inert = false;
   panel.classList.add('is-visible');
   panel.setAttribute('aria-hidden', 'false');
   activeOverlay = panel;
@@ -61,6 +62,7 @@ function showOverlay(panel, name) {
 }
 
 function hideOverlay(panel, restoreExplore = true) {
+  panel.inert = true;
   panel.classList.remove('is-visible');
   panel.setAttribute('aria-hidden', 'true');
   if (activeOverlay === panel) activeOverlay = null;
