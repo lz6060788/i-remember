@@ -86,6 +86,8 @@ export class MemoryExperience {
 
   onPointerDown(event) {
     if (event.button !== 0) return;
+    event.preventDefault();
+    window.getSelection()?.removeAllRanges();
     this.updatePointer(event);
     this.dragging = true;
     this.movedDistance = 0;
@@ -98,6 +100,7 @@ export class MemoryExperience {
   onPointerMove(event) {
     this.updatePointer(event);
     if (!this.dragging) return;
+    if (event.cancelable) event.preventDefault();
     const current = new THREE.Vector2(event.clientX, event.clientY);
     const delta = current.clone().sub(this.lastPointer);
     this.movedDistance += delta.length();
