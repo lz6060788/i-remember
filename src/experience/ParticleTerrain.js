@@ -7,13 +7,10 @@ const vertexShader = /* glsl */ `
   uniform vec3 uCenter;
   uniform float uFov;
   uniform float uFade;
-  uniform float uSkip;
   uniform float uHeightPower;
-  uniform float uAmount;
   uniform float uDistanceStep;
   uniform float uPixelRatio;
   attribute vec2 aBatchOffset;
-  attribute float aBatchSkip;
 
   varying float vParticleAlpha;
   varying float vAlphaIntensity;
@@ -57,13 +54,18 @@ const vertexShader = /* glsl */ `
   }
 
   void main() {
-    // The source geometry contains only a monotonically increasing index.
-    // All visible coordinates are reconstructed in the vertex shader.
-    float index = position.x + uSkip + aBatchSkip;
+    // position.x is a logarithmically stratified scalar. The shader still
+    // reconstructs every visible coordinate from the source's log-polar map,
+    // without introducing a Cartesian grid on the CPU.
+    float index = max(position.x, 1.0);
     float logIndex = log2(max(index, 1.0));
     float radiusLevel = floor(logIndex);
-    float radius = pow(max(radiusLevel, 0.0), 1.5) * uDistanceStep;
-    radius += sin(index * 0.1) * uDistanceStep * 2.0;
+    float batchPhase = dot(aBatchOffset, vec2(0.01317, 0.01771));
+    float radialStratum = fract(
+      sin(index * 12.9898 + batchPhase) * 43758.5453
+    );
+    float radius = pow(max(radiusLevel + radialStratum, 0.0), 1.5) * uDistanceStep;
+    radius += sin(index * 0.1 + batchPhase) * uDistanceStep * 1.35;
 
     float cameraAngle = atan(uCameraVector.z, uCameraVector.x);
     float angle = (fract(logIndex) * D2R - 0.5 * D2R) * uFov - cameraAngle - PI * 0.5;
@@ -137,7 +139,6 @@ const vertexShader = /* glsl */ `
       * smoothstep(0.0, 0.1, animation)
       * uFade
       * fog;
-    vParticleAlpha *= 1.0 - step(uAmount, position.x);
 
     float sizeNoise = max(0.18, mix(0.4, 1.0, clamp(fixedPositionNoise, 0.0, 1.0)));
     float pointSize = 4000.0 / max(distanceToCamera, 1.0)
@@ -194,9 +195,7 @@ export class ParticleTerrain {
         uCenter: { value: new THREE.Vector3() },
         uFov: { value: 100 },
         uFade: { value: 0 },
-        uSkip: { value: 1 },
         uHeightPower: { value: 0.62 },
-        uAmount: { value: this.pointsPerBatch },
         uDistanceStep: { value: 24 },
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, mobile ? 1.2 : 1.65) },
       },
@@ -218,17 +217,51 @@ export class ParticleTerrain {
   createGeometry() {
     const positions = new Float32Array(this.count * 3);
     const batchOffsets = new Float32Array(this.count * 2);
-    const batchSkips = new Float32Array(this.count);
+    const minimumRing = 2;
+    const maximumRing = 14;
+    const goldenRatioConjugate = 0.618033988749895;
+    const ringWeights = [];
+    let totalWeight = 0;
+    for (let ring = minimumRing; ring <= maximumRing; ring += 1) {
+      // The outer rings need more samples because their circumference grows,
+      // but a mild polynomial weighting avoids the exponential pile-up caused
+      // by feeding consecutive integers to log2().
+      const weight = Math.pow(ring + 1, 1.15);
+      ringWeights.push(weight);
+      totalWeight += weight;
+    }
+    const ringCounts = ringWeights.map((weight) => (
+      Math.floor((weight / totalWeight) * this.pointsPerBatch)
+    ));
+    let assignedPoints = ringCounts.reduce((sum, count) => sum + count, 0);
+    for (let index = ringCounts.length - 1; assignedPoints < this.pointsPerBatch; index -= 1) {
+      ringCounts[index] += 1;
+      assignedPoints += 1;
+      if (index === 0) index = ringCounts.length;
+    }
+
     let particle = 0;
     let batch = 0;
     for (let batchZ = -1; batchZ <= 1; batchZ += 1) {
       for (let batchX = -1; batchX <= 1; batchX += 1) {
-        for (let index = 0; index < this.pointsPerBatch; index += 1) {
-          positions[particle * 3] = index;
-          batchOffsets[particle * 2] = batchX * this.batchSpacing;
-          batchOffsets[particle * 2 + 1] = batchZ * this.batchSpacing;
-          batchSkips[particle] = batch * 17;
-          particle += 1;
+        for (let ringIndex = 0; ringIndex < ringCounts.length; ringIndex += 1) {
+          const ring = minimumRing + ringIndex;
+          const pointsInRing = ringCounts[ringIndex];
+          for (let sample = 0; sample < pointsInRing; sample += 1) {
+            const sector = THREE.MathUtils.euclideanModulo(
+              (sample + 0.5) * goldenRatioConjugate
+                + batch * 0.137
+                + ring * 0.173,
+              1,
+            );
+            // log2(encodedIndex) recovers `ring + sector` in the vertex
+            // shader. This keeps the archived polar formula while preventing
+            // half of all vertices from collapsing into the outermost ring.
+            positions[particle * 3] = Math.pow(2, ring + sector);
+            batchOffsets[particle * 2] = batchX * this.batchSpacing;
+            batchOffsets[particle * 2 + 1] = batchZ * this.batchSpacing;
+            particle += 1;
+          }
         }
         batch += 1;
       }
@@ -236,7 +269,6 @@ export class ParticleTerrain {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('aBatchOffset', new THREE.BufferAttribute(batchOffsets, 2));
-    geometry.setAttribute('aBatchSkip', new THREE.BufferAttribute(batchSkips, 1));
     return geometry;
   }
 
@@ -256,7 +288,7 @@ export class ParticleTerrain {
     uniforms.uCameraVector.value.copy(this.cameraVector);
     uniforms.uCenter.value.set(target.x, 0, target.z);
     uniforms.uFov.value = camera.fov;
-    const materialFade = integrity * 0.34;
+    const materialFade = integrity * 0.16;
     uniforms.uFade.value += (materialFade - uniforms.uFade.value) * 0.035;
   }
 
