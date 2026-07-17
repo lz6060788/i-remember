@@ -5,6 +5,8 @@ const vertexShader = /* glsl */ `
   uniform float uZoom;
   uniform float uIntegrity;
   uniform float uPixelRatio;
+  attribute float aSeed;
+  attribute float aScale;
   varying float vAlpha;
   varying float vGlow;
   varying vec3 vColor;
@@ -41,6 +43,15 @@ const vertexShader = /* glsl */ `
 
   void main() {
     vec4 world = modelMatrix * vec4(position, 1.0);
+    vec2 anchor = world.xz;
+
+    // Break the underlying stratified sampling before any height calculation.
+    // The original experience used noisy reference positions rather than a
+    // visibly regular x/z lattice.
+    world.x += snoise(anchor * 0.0041 + vec2(17.3, 4.9)) * 7.2;
+    world.z += snoise(anchor * 0.0047 + vec2(41.8, 9.2)) * 7.2;
+    world.x += snoise(anchor * 0.023 + vec2(5.2, 31.7)) * 2.2;
+    world.z += snoise(anchor * 0.019 + vec2(73.1, 2.4)) * 2.2;
     vec2 p = world.xz;
 
     float nLarge = snoise(p * 0.00062 + 31.0) * 0.5 + snoise(p * 0.00135 + 4.0) * 0.5;
@@ -52,25 +63,38 @@ const vertexShader = /* glsl */ `
     terrain += snoise(p * 0.19 + 12.0) * 9.0;
     world.y += terrain;
 
+    // Slow coherent drift plus a private phase for every particle. This is
+    // positional breathing, not merely an opacity flicker.
+    float breathSpeed = mix(0.34, 0.68, aSeed);
+    float privateBreath = sin(uTime * breathSpeed + aSeed * PI * 2.0);
+    float privateBreathB = cos(uTime * (breathSpeed * 0.73) + aSeed * 17.0);
+    float fieldBreath = snoise(p * 0.0018 + vec2(uTime * 0.018, -uTime * 0.014));
+    float moveEnvelope = mix(0.62, 1.0, smoothstep(0.04, 0.72, uZoom));
+    float drift = mix(3.0, 10.5, aScale) * moveEnvelope;
+    world.x += (privateBreath * 0.72 + fieldBreath * 0.28) * drift;
+    world.z += (privateBreathB * 0.68 - fieldBreath * 0.32) * drift;
+    world.y += fieldBreath * 6.5 + privateBreath * mix(2.5, 7.5, aScale) * moveEnvelope;
+
     vec4 view = viewMatrix * world;
     float distanceToCamera = length(view.xyz);
-    float blinkSeed = hash(floor(p * 0.15));
-    float blink = 0.78 + 0.22 * sin(uTime * (0.35 + blinkSeed * 1.7) + blinkSeed * 31.0);
+    float blinkSeed = aSeed;
+    float blink = 0.78 + 0.22 * sin(uTime * (0.35 + blinkSeed * 1.25) + blinkSeed * 31.0);
     float fog = 1.0 - smoothstep(1050.0, 2850.0, distanceToCamera);
 
     vAlpha = presence * fog * uIntegrity * mix(0.34, 1.0, clamp(density + 0.35, 0.0, 1.0));
+    vAlpha *= smoothstep(0.075, 0.16, aSeed);
     vAlpha *= mix(0.82, 1.0, blink);
-    vGlow = clamp(density + 0.65, 0.0, 1.0);
+    vGlow = clamp(density + 0.65, 0.0, 1.0) * mix(0.88, 1.12, privateBreath * 0.5 + 0.5);
 
-    float redPatch = smoothstep(0.22, 0.72, snoise(p * 0.0028 + 60.0));
     vec3 ivory = vec3(1.0, 0.96, 0.86);
     vec3 amber = vec3(0.99, 0.45, 0.08);
-    vec3 oxblood = vec3(0.46, 0.075, 0.055);
-    vColor = mix(mix(ivory, amber, clamp(density + 0.25, 0.0, 1.0)), oxblood, redPatch * 0.72);
+    vec3 ember = vec3(0.72, 0.16, 0.055);
+    float warmth = clamp(density * 0.62 + 0.48, 0.0, 1.0);
+    float emberPatch = smoothstep(0.5, 0.86, snoise(p * 0.0028 + 60.0));
+    vColor = mix(mix(ivory, amber, warmth), ember, emberPatch * 0.28);
 
-    float sizeNoise = mix(0.62, 1.35, hash(p + 81.0));
     gl_PointSize = mix(620.0, 4300.0, pow(uZoom, 2.05)) / max(distanceToCamera, 1.0);
-    gl_PointSize *= 5.8 * uPixelRatio * sizeNoise * mix(0.72, 1.05, blink);
+    gl_PointSize *= 5.45 * uPixelRatio * mix(0.56, 1.42, aScale) * mix(0.76, 1.06, blink);
     gl_Position = projectionMatrix * view;
   }
 `;
@@ -121,17 +145,32 @@ export class ParticleTerrain {
   createGeometry() {
     const count = this.gridCount;
     const positions = new Float32Array(count * count * 3);
+    const seeds = new Float32Array(count * count);
+    const scales = new Float32Array(count * count);
     const spacing = this.tileSize / count;
     let cursor = 0;
+    let particle = 0;
+    const random = (x, z, salt) => {
+      const value = Math.sin((x + 1) * 127.1 + (z + 1) * 311.7 + salt * 74.7) * 43758.5453123;
+      return value - Math.floor(value);
+    };
     for (let z = 0; z < count; z += 1) {
       for (let x = 0; x < count; x += 1) {
-        positions[cursor++] = (x + 0.5) * spacing - this.tileSize * 0.5;
+        const jitterX = (random(x, z, 1) - 0.5) * spacing * 0.96;
+        const jitterZ = (random(x, z, 2) - 0.5) * spacing * 0.96;
+        const seed = random(x, z, 3);
+        positions[cursor++] = (x + 0.5) * spacing - this.tileSize * 0.5 + jitterX;
         positions[cursor++] = 0;
-        positions[cursor++] = (z + 0.5) * spacing - this.tileSize * 0.5;
+        positions[cursor++] = (z + 0.5) * spacing - this.tileSize * 0.5 + jitterZ;
+        seeds[particle] = seed;
+        scales[particle] = 0.28 + random(x, z, 4) * 0.72;
+        particle += 1;
       }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+    geometry.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
     geometry.computeBoundingSphere();
     return geometry;
   }
