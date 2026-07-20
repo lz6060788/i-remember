@@ -13,14 +13,15 @@ export class Controls {
         this.gui = null;
         this.controls = {};
         this.onCameraUpdate = null; // 相机更新回调
-        
+        this.bloomPass = null; // 辉光效果通道
+
         // 相机偏移量 - 直接引用到main.js中的相机控制变量
         this.cameraOffset = {
             x: 50,
-            y: 150,
+            y: 100,
             z: 500
         };
-        
+
         this.init();
     }
 
@@ -42,6 +43,7 @@ export class Controls {
         this.setupParticleSystemControls();
         this.setupChunkControls();
         this.setupVisualEffectsControls();
+        this.setupBloomControls();
         this.setupStatsDisplay();
 
         // 启动统计信息更新
@@ -79,21 +81,13 @@ export class Controls {
             });
         
         // 相机距离控制
-        this.controls.cameraDistance = this.cameraOffset.z;
-        cameraFolder.add(this.controls, 'cameraDistance', 0, 800, 10)
+        this.controls.cameraDistance = 1;
+        cameraFolder.add(this.controls, 'cameraDistance', 0, 1, 0.01)
             .name('相机距离')
             .onChange((value) => {
                 this.updateCameraDistance(value);
             });
         
-        // 相机FOV控制
-        // this.controls.cameraFOV = this.camera.fov;
-        // cameraFolder.add(this.controls, 'cameraFOV', 15, 90, 1)
-        //     .name('视野角度')
-        //     .onChange((value) => {
-        //         console.log('视野角度1', value);
-        //         this.updateCameraFOV(value);
-        //     });
         
         cameraFolder.open();
     }
@@ -250,6 +244,73 @@ export class Controls {
     }
 
     /**
+     * 设置辉光效果控制
+     */
+    setupBloomControls() {
+        const bloomFolder = this.gui.addFolder('辉光效果');
+
+        // 辉光强度控制
+        this.controls.bloomStrength = 1.5;
+        bloomFolder.add(this.controls, 'bloomStrength', 0.0, 3.0, 0.1)
+            .name('辉光强度')
+            .onChange((value) => {
+                this.updateBloomStrength(value);
+            });
+
+        // 辉光半径控制
+        this.controls.bloomRadius = 0.4;
+        bloomFolder.add(this.controls, 'bloomRadius', 0.0, 2.0, 0.1)
+            .name('辉光半径')
+            .onChange((value) => {
+                this.updateBloomRadius(value);
+            });
+
+        // 辉光阈值控制
+        this.controls.bloomThreshold = 0.85;
+        bloomFolder.add(this.controls, 'bloomThreshold', 0.0, 1.0, 0.01)
+            .name('辉光阈值')
+            .onChange((value) => {
+                this.updateBloomThreshold(value);
+            });
+
+        bloomFolder.open();
+    }
+
+    /**
+     * 设置辉光效果通道
+     */
+    setBloomPass(bloomPass) {
+        this.bloomPass = bloomPass;
+    }
+
+    /**
+     * 更新辉光强度
+     */
+    updateBloomStrength(strength) {
+        if (this.bloomPass) {
+            this.bloomPass.strength = strength;
+        }
+    }
+
+    /**
+     * 更新辉光半径
+     */
+    updateBloomRadius(radius) {
+        if (this.bloomPass) {
+            this.bloomPass.radius = radius;
+        }
+    }
+
+    /**
+     * 更新辉光阈值
+     */
+    updateBloomThreshold(threshold) {
+        if (this.bloomPass) {
+            this.bloomPass.threshold = threshold;
+        }
+    }
+
+    /**
      * 设置统计信息显示
      */
     setupStatsDisplay() {
@@ -330,21 +391,8 @@ export class Controls {
     updateCameraDistance(distance) {
         // 更新内部值
         this.controls.cameraDistance = distance;
-        this.cameraOffset.z = distance;
-        // 直接更新相机位置
-        if (this.camera && this.cameraTarget) {
-            // 保持水平旋转角度不变，只更新距离
-            const rotation = this.controls.cameraRotation;
-            const baseDistance = distance;
-            const rotatedX = Math.sin(rotation) * baseDistance;
-            const rotatedZ = Math.cos(rotation) * baseDistance;
-            
-            this.camera.position.x = this.cameraTarget.x + rotatedX;
-            this.camera.position.z = this.cameraTarget.z + rotatedZ;
-            this.camera.position.y = this.cameraTarget.y + this.cameraOffset.y;
-            
-            this.camera.lookAt(this.cameraTarget);
-        }
+        // this.cameraOffset.z = distance;
+        // this.cameraOffset.x = distance;
         // 触发相机更新回调
         if (this.onCameraUpdate) {
             this.onCameraUpdate();
@@ -525,7 +573,7 @@ export class Controls {
             cameraRotation: 0,
             cameraPitch: 0,
             cameraY: 200,
-            cameraDistance: 250,
+            cameraDistance: 270,
             cameraFOV: 60,
             particleCount: 2500,
             waveStrength: 1.0,

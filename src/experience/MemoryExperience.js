@@ -204,7 +204,13 @@ export class MemoryExperience {
     const delta = Math.min(this.clock.getDelta(), 0.05);
     const elapsed = this.clock.elapsedTime;
     this.rig.update(this.reducedMotion ? Math.min(delta, 1 / 120) : delta, elapsed);
-    this.terrain.update(this.camera, this.rig.lookAt, elapsed, this.integrity);
+    this.terrain.update(
+      this.camera,
+      this.rig.lookAt,
+      elapsed,
+      this.rig.zoom,
+      this.integrity,
+    );
     this.cloud.update(delta, elapsed, this.rig.lookAt, this.rig.zoom, this.integrity);
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;

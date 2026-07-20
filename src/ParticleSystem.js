@@ -17,7 +17,7 @@ export class ParticleSystem {
             particleCount: 4000,        // 单次渲染的粒子数量
             waveStrength: 1.5,
             terrainScale: 0.004,        // 地形缩放
-            terrainAmplitude: 120,    // 地形振幅
+            terrainAmplitude: 150,    // 地形振幅
             terrainOctaves: 1,          // 噪声八度
             fade: 1.0,
             fov: 120,
@@ -328,7 +328,7 @@ export class ParticleSystem {
 
                 // 添加闪烁效果 - 部分粒子随时间变化大小
                 float flickerEffect = 1.0;
-                // 增加闪烁粒子的比例到50%，使其更明显
+                // 增加闪烁粒子的比例到70%，使其更明显
                 if (randomColor < 0.7) {
                     // 增加闪烁频率和振幅，使效果更明显
                     float flickerFrequency = 1.0 + randomColor * 14.0; // 加快频率，范围调整为1.0-5.0
@@ -428,11 +428,11 @@ export class ParticleSystem {
                 vec3 edgeColor;
                 
                 // 根据randomColor的值抽取不同的基础色调
-                if (randomColor < 0.67) {
+                if (randomColor < 0.33) {
                     // 黄色调粒子 (约33%的粒子)
                     centerColor = vec3(252.0, 132.0, 3.0) / 255.0;  // 橙黄色
                     edgeColor = vec3(255.0, 255.0, 200.0) / 255.0; // 浅黄色光晕
-                } else if (randomColor < 0.86) {
+                } else if (randomColor < 0.99) {
                     // 红色调粒子 (约33%的粒子)
                     centerColor = vec3(152.0, 38.0, 38.0) / 255.0;  // 鲜红色
                     edgeColor = vec3(255.0, 111.0, 111.0) / 255.0; // 浅红色光晕
@@ -472,7 +472,7 @@ export class ParticleSystem {
                 // 添加发光效果 - 集聚度高的地方发光更强
                 float glowIntensity = clusterFactor * 0.8;
                 vec3 glowColor = vec3(1.0, 0.8, 0.4); // 暖色调发光
-                color = mix(color, glowColor, glowIntensity * 0.3);
+                color = mix(color, glowColor, glowIntensity * 0.5);
                 
                 // 确保颜色值在合理范围内
                 color = clamp(color, 0.0, 2.0);
