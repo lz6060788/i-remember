@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CameraRig } from './CameraRig.js';
 import { ParticleTerrain } from './ParticleTerrain.js';
+import { FakeParticles } from './FakeParticles.js';
 import { MemoryCloud } from './MemoryCloud.js';
 import { MemoryPostFX } from './MemoryPostFX.js';
 
@@ -38,6 +39,7 @@ export class MemoryExperience {
     this.rig = new CameraRig(this.camera);
     this.rig.update(1 / 60, 0);
     this.terrain = new ParticleTerrain(this.scene, { mobile: this.mobile });
+    this.fakeParticles = new FakeParticles(this.scene);
     this.cloud = new MemoryCloud(this.scene, this.camera, memories, {
       onProgress: callbacks.onProgress,
       onHover: callbacks.onHover,
@@ -154,12 +156,14 @@ export class MemoryExperience {
 
   showSearchResults(results) {
     this.cloud.layoutSearch(results, this.rig.lookAt, this.rig.yaw);
+    this.fakeParticles.show(this.rig.lookAt, this.camera, results.length);
     this.rig.targetZoom = Math.max(this.rig.targetZoom, 0.45);
     this.enableExplore();
   }
 
   clearSearchResults() {
     this.cloud.layoutExplore(this.rig.lookAt);
+    this.fakeParticles.hide();
     this.enableExplore();
   }
 
@@ -211,6 +215,7 @@ export class MemoryExperience {
       this.rig.zoom,
       this.integrity,
     );
+    this.fakeParticles.update(delta);
     this.cloud.update(delta, elapsed, this.rig.lookAt, this.rig.zoom, this.integrity);
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
@@ -223,6 +228,7 @@ export class MemoryExperience {
     cancelAnimationFrame(this.frameId);
     this.boundHandlers.forEach((remove) => remove());
     this.cloud.dispose();
+    this.fakeParticles.dispose();
     this.terrain.dispose();
     this.postFX.dispose();
     this.renderer.dispose();
