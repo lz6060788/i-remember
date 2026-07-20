@@ -408,6 +408,7 @@ export class MemoryCloud {
   setSelected(card) {
     const previous = this.selected;
     if (previous && previous !== card) {
+      previous.userData.hoverTarget = previous === this.hovered ? 1 : 0;
       previous.renderOrder = previous === this.hovered ? 100 : 2;
     }
     this.selected = card;
