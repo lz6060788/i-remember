@@ -68,6 +68,10 @@ const fragmentShader = /* glsl */ `
 const NAV_ZOOM_THRESHOLD = 0.7;
 const NAV_GRID_SPACING = 10;
 const NAV_POINT_SIZE = 512;
+const NAV_CARD_INSTANCES = 3;
+const NAV_ACTIVE_CARD_TARGET = 12;
+const NAV_RETENTION_RATIO = 1.65;
+const NAV_RETENTION_MARGIN = 5;
 
 function simplexNoise2D(x, y) {
   const skewFactor = 0.366025403784439;
@@ -152,6 +156,11 @@ function seeded(index) {
   return x - Math.floor(x);
 }
 
+function seededGrid(gridX, gridZ) {
+  const value = Math.sin(gridX * 12.9898 + gridZ * 78.233) * 43758.5453;
+  return value - Math.floor(value);
+}
+
 function smoothstep(min, max, value) {
   const x = THREE.MathUtils.clamp((value - min) / (max - min), 0, 1);
   return x * x * (3 - 2 * x);
@@ -187,15 +196,25 @@ export class MemoryCloud {
   async setMemories(memories) {
     const total = memories.length;
     let loaded = 0;
-    const cards = await Promise.all(memories.map(async (memory, index) => {
+    const entries = await Promise.all(memories.map(async (memory, index) => {
       const texture = await this.loadTexture(memory.image);
       loaded += 1;
       this.onProgress?.(loaded / total);
-      return this.createCard(memory, texture, index);
+      return { memory, texture, index };
     }));
-    cards.forEach((card) => {
-      this.cards.push(card);
-      this.group.add(card);
+    const cards = [];
+    entries.forEach(({ memory, texture, index }) => {
+      for (let instance = 0; instance < NAV_CARD_INSTANCES; instance += 1) {
+        const card = this.createCard(
+          memory,
+          texture,
+          index * NAV_CARD_INSTANCES + instance,
+          instance > 0,
+        );
+        cards.push(card);
+        this.cards.push(card);
+        this.group.add(card);
+      }
     });
     this.layoutExplore(new THREE.Vector3());
     return cards;
@@ -229,7 +248,7 @@ export class MemoryCloud {
     return canvas;
   }
 
-  createCard(memory, texture, index) {
+  createCard(memory, texture, index, isReplica = false) {
     const material = new THREE.ShaderMaterial({
       uniforms: {
         uTexture: { value: texture },
@@ -250,6 +269,7 @@ export class MemoryCloud {
     const mesh = new THREE.Mesh(this.geometry, material);
     mesh.userData.memory = memory;
     mesh.userData.index = index;
+    mesh.userData.isReplica = isReplica;
     mesh.userData.hoverTarget = 0;
     mesh.userData.appearTarget = 1;
     mesh.userData.opacityTarget = 0;
@@ -281,7 +301,10 @@ export class MemoryCloud {
   layoutSearch(results, center, yaw) {
     this.searchMode = true;
     const resultSet = new Set(results.map((memory) => memory.id));
-    const matches = this.cards.filter((card) => resultSet.has(card.userData.memory.id));
+    const matches = this.cards.filter((card) => (
+      !card.userData.isReplica && resultSet.has(card.userData.memory.id)
+    ));
+    const matchSet = new Set(matches);
     const count = Math.max(matches.length, 1);
     const span = (count / (count + 1) - 0.5) * Math.PI * 2;
     const startAngle = yaw + Math.PI / 2 + (Math.PI - span) / 2;
@@ -303,7 +326,7 @@ export class MemoryCloud {
       card.material.uniforms.uPopScale.value = 1.3;
       card.visible = true;
     });
-    this.cards.filter((card) => !resultSet.has(card.userData.memory.id)).forEach((card) => {
+    this.cards.filter((card) => !matchSet.has(card)).forEach((card) => {
       card.userData.opacityTarget = 0;
     });
     this.interactiveCards = matches;
@@ -312,87 +335,112 @@ export class MemoryCloud {
   refreshExploreLayout(center, zoom) {
     const centerGridX = Math.trunc(center.x / NAV_GRID_SPACING);
     const centerGridZ = Math.trunc(center.z / NAV_GRID_SPACING);
-    const radius = Math.floor(
-      THREE.MathUtils.lerp(50, 100, smoothstep(NAV_ZOOM_THRESHOLD, 1, zoom)) / 2,
-    ) + 1;
+    const radius = Math.round(
+      THREE.MathUtils.lerp(24, 12, smoothstep(NAV_ZOOM_THRESHOLD, 1, zoom)),
+    );
     const layoutKey = `${centerGridX}:${centerGridZ}:${radius}`;
     if (layoutKey === this.navLayoutKey) return;
     this.navLayoutKey = layoutKey;
 
-    const candidates = [];
-    const candidateKeys = new Set();
-    const maxRing = radius + 8;
-    for (let ring = 0; ring <= maxRing && candidates.length < this.cards.length; ring += 1) {
-      for (let offset = -ring; offset <= ring && candidates.length < this.cards.length; offset += 1) {
-        const cells = ring === 0
-          ? [[centerGridX, centerGridZ]]
-          : [
-            [centerGridX + offset, centerGridZ - ring],
-            [centerGridX + ring, centerGridZ + offset],
-            [centerGridX - offset, centerGridZ + ring],
-            [centerGridX - ring, centerGridZ - offset],
-          ];
-        cells.forEach(([gridX, gridZ]) => {
-          if (candidates.length >= this.cards.length) return;
-          const candidateKey = `${gridX}:${gridZ}`;
-          if (candidateKeys.has(candidateKey)) return;
-          candidateKeys.add(candidateKey);
-          const x = gridX * NAV_GRID_SPACING;
-          const z = gridZ * NAV_GRID_SPACING;
-          const noise = getTerrainNoise(x, z);
-          if (noise > 0.75) candidates.push({ gridX, gridZ, noise });
-        });
-      }
-    }
-
+    // Populate a wide inner field, then keep each node until it passes a larger,
+    // slightly staggered outer boundary. This prevents a whole row of cards from
+    // being recycled as soon as the camera crosses one terrain cell.
+    const retentionRadius = Math.max(
+      14,
+      Math.floor(radius * NAV_RETENTION_RATIO),
+    );
     const available = new Set(this.cards);
-    const assignments = [];
-    candidates.forEach((candidate) => {
-      const existing = this.cards.find((card) => (
-        available.has(card)
-          && card.userData.gridX === candidate.gridX
-          && card.userData.gridZ === candidate.gridZ
-      ));
-      if (existing) {
-        available.delete(existing);
-        assignments.push([existing, candidate, false]);
-      } else {
-        const [card] = available;
-        if (!card) return;
-        available.delete(card);
-        assignments.push([card, candidate, true]);
-      }
+    const occupiedKeys = new Set();
+    let innerCardCount = 0;
+    this.cards.forEach((card) => {
+      const user = card.userData;
+      if (user.gridX === null || user.gridZ === null) return;
+      const cardRetentionRadius = retentionRadius
+        + Math.floor(seeded(user.index + 107) * NAV_RETENTION_MARGIN);
+      const gridDistance = Math.max(
+        Math.abs(user.gridX - centerGridX),
+        Math.abs(user.gridZ - centerGridZ),
+      );
+      if (gridDistance > cardRetentionRadius) return;
+      available.delete(card);
+      occupiedKeys.add(`${user.gridX}:${user.gridZ}`);
+      if (gridDistance <= radius) innerCardCount += 1;
+      user.opacityTarget = 1;
+      card.visible = true;
     });
 
-    assignments.forEach(([card, candidate, reassigned]) => {
+    const candidates = [];
+    for (let gridX = centerGridX - radius; gridX <= centerGridX + radius; gridX += 1) {
+      for (let gridZ = centerGridZ - radius; gridZ <= centerGridZ + radius; gridZ += 1) {
+        const candidateKey = `${gridX}:${gridZ}`;
+        if (occupiedKeys.has(candidateKey)) continue;
+        const x = gridX * NAV_GRID_SPACING;
+        const z = gridZ * NAV_GRID_SPACING;
+        const noise = getTerrainNoise(x, z);
+        if (noise > 0.75) {
+          candidates.push({
+            gridX,
+            gridZ,
+            noise,
+            score: seededGrid(gridX, gridZ),
+          });
+        }
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+
+    const assignments = [];
+    const assignmentLimit = Math.min(
+      available.size,
+      Math.max(0, NAV_ACTIVE_CARD_TARGET - innerCardCount),
+    );
+    candidates.slice(0, assignmentLimit).forEach((candidate) => {
+      const [card] = available;
+      if (!card) return;
+      available.delete(card);
+      assignments.push([card, candidate]);
+    });
+
+    assignments.forEach(([card, candidate]) => {
       const user = card.userData;
       user.gridX = candidate.gridX;
       user.gridZ = candidate.gridZ;
       user.terrainNoise = candidate.noise;
       getTerrainPosition(candidate.gridX, candidate.gridZ, user.targetPosition);
-      if (reassigned) {
-        card.position.copy(user.targetPosition);
-        card.material.uniforms.uOpacity.value = 0;
-      }
+      card.position.copy(user.targetPosition);
+      card.material.uniforms.uOpacity.value = 0;
       user.opacityTarget = 1;
       card.visible = true;
     });
     available.forEach((card) => {
       card.userData.opacityTarget = 0;
+      card.userData.gridX = null;
+      card.userData.gridZ = null;
     });
   }
 
   addMemory(memory) {
     return this.loadTexture(memory.image).then((texture) => {
-      const card = this.createCard(memory, texture, this.cards.length);
-      card.position.set(0, -500, 0);
-      card.userData.appearTarget = 0;
-      this.cards.push(card);
+      const firstIndex = this.cards.length;
+      const cards = Array.from({ length: NAV_CARD_INSTANCES }, (_, instance) => {
+        const card = this.createCard(
+          memory,
+          texture,
+          firstIndex + instance,
+          instance > 0,
+        );
+        card.position.set(0, -500, 0);
+        card.userData.appearTarget = 0;
+        this.cards.push(card);
+        this.group.add(card);
+        return card;
+      });
       this.memories.push(memory);
-      this.group.add(card);
       this.layoutExplore(this.lastCenter || new THREE.Vector3());
-      window.setTimeout(() => { card.userData.appearTarget = 1; }, 80);
-      return card;
+      window.setTimeout(() => {
+        cards.forEach((card) => { card.userData.appearTarget = 1; });
+      }, 80);
+      return cards[0];
     });
   }
 
