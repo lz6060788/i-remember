@@ -157,8 +157,9 @@ export class MemoryExperience {
   showSearchResults(results) {
     this.cloud.layoutSearch(results, this.rig.lookAt, this.rig.yaw);
     this.fakeParticles.show(this.rig.lookAt, this.camera, results.length);
-    this.rig.targetZoom = Math.max(this.rig.targetZoom, 0.45);
-    this.enableExplore();
+    this.rig.targetZoom = 0;
+    this.rig.enabled = false;
+    this.cloud.setInteractionEnabled(true);
   }
 
   clearSearchResults() {
@@ -178,7 +179,12 @@ export class MemoryExperience {
   restoreFromMemory(onComplete) {
     this.cloud.setSelected(null);
     this.rig.restore(() => {
-      this.enableExplore();
+      if (this.cloud.searchMode) {
+        this.rig.enabled = false;
+        this.cloud.setInteractionEnabled(true);
+      } else {
+        this.enableExplore();
+      }
       onComplete?.();
     });
   }

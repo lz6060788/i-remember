@@ -3,16 +3,19 @@ import * as THREE from 'three';
 const vertexShader = /* glsl */ `
   uniform float uHover;
   uniform float uAppear;
+  uniform float uPopScale;
   varying vec2 vUv;
   varying float vHover;
+  varying float vFogDepth;
   void main() {
     vUv = uv;
     vHover = uHover;
-    vec3 pos = position;
-    float scale = mix(0.08, 1.0, pow(uAppear, 3.0));
-    scale *= mix(1.0, 1.22, uHover);
-    pos *= scale;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+    vec4 positionLocal = vec4(position, 1.0);
+    positionLocal.xyz *= clamp(pow(uAppear, 10.0), 0.08, 1.0);
+    positionLocal.xyz *= mix(1.0, uPopScale, uHover);
+    vec4 modelViewPosition = modelViewMatrix * positionLocal;
+    vFogDepth = -modelViewPosition.z;
+    gl_Position = projectionMatrix * modelViewPosition;
   }
 `;
 
@@ -24,6 +27,11 @@ const fragmentShader = /* glsl */ `
   uniform float uTime;
   varying vec2 vUv;
   varying float vHover;
+  varying float vFogDepth;
+
+  const float PI = 3.14159265358979323846264;
+  const float FOG_DENSITY = 0.0006;
+  const float LOG2 = 1.442695;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
 
@@ -31,20 +39,110 @@ const fragmentShader = /* glsl */ `
     vec2 centered = (vUv - .5) * 2.0;
     float radial = length(centered);
     float angle = atan(centered.y, centered.x);
-    float grain = hash(vUv * 310.0 + floor(uTime * 7.0));
-    float torn = sin(angle * 5.0 + grain * 2.0) * .025 + grain * .055;
-    float edge = 1.0 - smoothstep(.72 - torn, 1.02, radial);
-    float core = 1.0 - smoothstep(.0, .92, radial);
+    float grain = hash(vUv * 10.0 + uTime * .0001);
+    float threshold = .8;
+    float directionalNoise = (
+      (cos((angle + PI * .25) * 2.0) + 1.0) * .5
+        + (cos(angle + PI * .25) + 1.0) * .5
+    ) * .5;
+    float fadeOpacity = 1.0 - smoothstep(threshold, 1.0, radial);
+    float opacity = (1.0 - step(threshold, radial))
+      + mix(1.0, grain, (1.0 - fadeOpacity) * (.75 + directionalNoise * .25))
+        * fadeOpacity;
     vec4 photo = texture2D(uTexture, vUv);
-    vec3 paper = mix(vec3(1.0, .98, .93), vec3(.98, .74, .47), radial * .46 + grain * .09);
-    float reveal = .18 + vHover * .82;
-    vec3 color = mix(paper, photo.rgb, reveal);
-    color *= .9 + grain * .18;
-    float alpha = edge * uOpacity * mix(.72, 1.0, core);
+    vec3 paper = mix(vec3(1.0), vec3(252.0, 222.0, 184.0) / 255.0, radial);
+    vec3 color = mix(paper, photo.rgb, vHover);
+    color *= .9 + grain * .2;
+    float alpha = opacity * uOpacity;
     if (alpha < .012) discard;
-    gl_FragColor = vec4(color, alpha);
+    float fogVisibility = exp2(
+      -FOG_DENSITY * FOG_DENSITY * vFogDepth * vFogDepth * LOG2
+    );
+    gl_FragColor = vec4(color * fogVisibility, alpha);
   }
 `;
+
+const NAV_ZOOM_THRESHOLD = 0.7;
+const NAV_GRID_SPACING = 10;
+const NAV_POINT_SIZE = 512;
+
+function simplexNoise2D(x, y) {
+  const skewFactor = 0.366025403784439;
+  const unskewFactor = 0.211324865405187;
+  const cornerOffset = -0.577350269189626;
+  const normalization = 1.79284291400159;
+  const gradientScale = 0.85373472095314;
+  const inversePeriod = 1 / 289;
+  const skew = (x + y) * skewFactor;
+  let cellX = Math.floor(x + skew);
+  let cellY = Math.floor(y + skew);
+  const unskew = (cellX + cellY) * unskewFactor;
+  const x0 = x - cellX + unskew;
+  const y0 = y - cellY + unskew;
+  const stepX = x0 > y0 ? 1 : 0;
+  const stepY = 1 - stepX;
+  const x1 = x0 + unskewFactor - stepX;
+  const y1 = y0 + unskewFactor - stepY;
+  const x2 = x0 + cornerOffset;
+  const y2 = y0 + cornerOffset;
+  cellX -= Math.floor(cellX * inversePeriod) * 289;
+  cellY -= Math.floor(cellY * inversePeriod) * 289;
+
+  function contribution(offsetX, offsetY, gridX, gridY) {
+    const attenuation = 0.5 - offsetX * offsetX - offsetY * offsetY;
+    if (attenuation <= 0) return 0;
+    let permutation = gridY;
+    permutation *= permutation * 34 + 1;
+    permutation = permutation
+      - Math.floor(permutation * inversePeriod) * 289
+      + gridX;
+    permutation *= permutation * 34 + 1;
+    permutation = (
+      permutation - Math.floor(permutation * inversePeriod) * 289
+    ) * 0.024390243902439;
+    permutation = (permutation - Math.floor(permutation)) * 2 - 1;
+    const height = Math.abs(permutation) - 0.5;
+    const gradient = permutation - Math.floor(permutation + 0.5);
+    return attenuation ** 4
+      * (normalization - gradientScale * (gradient * gradient + height * height))
+      * (gradient * offsetX + height * offsetY);
+  }
+
+  return 130 * (
+    contribution(x1, y1, cellX + stepX, cellY + stepY)
+      + contribution(x2, y2, cellX + 1, cellY + 1)
+      + contribution(x0, y0, cellX, cellY)
+  );
+}
+
+function getTerrainNoise(x, z) {
+  const primary = simplexNoise2D(x * 0.1, z * 0.1);
+  let value = (
+    primary + simplexNoise2D(x * 0.005, z * 0.005)
+  ) * 0.5;
+  value = 1
+    - (Math.cos(value * Math.PI) + 1) * 0.5
+    - primary
+    - simplexNoise2D(x * 0.03, z * 0.03);
+  value -=
+    simplexNoise2D(x * 0.003 + 2.1, z * 0.003 + 2.1) * 1.5
+    + simplexNoise2D(x * 0.3 + 1.1, z * 0.3 + 1.1)
+    + simplexNoise2D(x * 0.001 + 1.1, z * 0.001 + 1.1);
+  return value * 0.5;
+}
+
+function getTerrainPosition(gridX, gridZ, target = new THREE.Vector3()) {
+  const x = gridX * NAV_GRID_SPACING;
+  const z = gridZ * NAV_GRID_SPACING;
+  target.set(
+    x + (simplexNoise2D(x * 0.3, z * 0.3) - 0.5) * 8,
+    simplexNoise2D(x * 0.0013 + 4, z * 0.0013 + 4) * -40
+      + simplexNoise2D(x * 0.0006 + 32, z * 0.0006 + 32) * -90
+      + simplexNoise2D(x * 200 + 12, z * 200 + 12) * 10,
+    z + (simplexNoise2D(x * 0.4, z * 0.4) - 0.5) * 8,
+  );
+  return target;
+}
 
 function seeded(index) {
   const x = Math.sin(index * 127.1 + 311.7) * 43758.5453;
@@ -72,10 +170,11 @@ export class MemoryCloud {
     this.selected = null;
     this.interactionEnabled = false;
     this.searchMode = false;
+    this.navLayoutKey = '';
     this.group = new THREE.Group();
     this.group.name = 'memory-cloud';
     this.scene.add(this.group);
-    this.geometry = new THREE.PlaneGeometry(142, 142, 1, 1);
+    this.geometry = new THREE.PlaneGeometry(NAV_POINT_SIZE, NAV_POINT_SIZE, 1, 1);
     this.textureLoader = new THREE.TextureLoader();
     this._lookMatrix = new THREE.Matrix4();
     this._tempScale = new THREE.Vector3();
@@ -133,6 +232,7 @@ export class MemoryCloud {
         uTexture: { value: texture },
         uHover: { value: 0 },
         uAppear: { value: 0 },
+        uPopScale: { value: 3 },
         uOpacity: { value: 0 },
         uTime: { value: 0 },
       },
@@ -140,7 +240,7 @@ export class MemoryCloud {
       fragmentShader,
       transparent: true,
       depthWrite: false,
-      depthTest: true,
+      depthTest: false,
       side: THREE.DoubleSide,
       toneMapped: false,
     });
@@ -154,25 +254,25 @@ export class MemoryCloud {
     mesh.userData.floatPhase = seeded(index + 7) * Math.PI * 2;
     mesh.userData.floatSpeed = 0.15 + seeded(index + 19) * 0.22;
     mesh.userData.baseScale = 0.62 + seeded(index + 31) * 0.52;
+    mesh.userData.searchScale = 0.05 + seeded(index + 43) * 0.08;
+    mesh.userData.gridX = null;
+    mesh.userData.gridZ = null;
+    mesh.userData.terrainNoise = 0;
     mesh.renderOrder = 2;
     return mesh;
   }
 
   layoutExplore(center) {
     this.searchMode = false;
-    const golden = Math.PI * (3 - Math.sqrt(5));
-    this.cards.forEach((card, index) => {
-      const angle = index * golden + 0.32;
-      const radius = 390 + (index % 4) * 205 + seeded(index + 4) * 250;
-      card.userData.targetPosition.set(
-        center.x + Math.sin(angle) * radius,
-        32 + seeded(index + 16) * 245,
-        center.z + Math.cos(angle) * radius,
-      );
-      card.userData.opacityTarget = 1;
-      card.visible = true;
+    this.navLayoutKey = '';
+    this.cards.forEach((card) => {
+      card.userData.gridX = null;
+      card.userData.gridZ = null;
+      card.userData.opacityTarget = 0;
+      card.material.uniforms.uPopScale.value = 3;
     });
     this.interactiveCards = this.cards;
+    this.refreshExploreLayout(center, 1);
   }
 
   layoutSearch(results, center, yaw) {
@@ -180,24 +280,103 @@ export class MemoryCloud {
     const resultSet = new Set(results.map((memory) => memory.id));
     const matches = this.cards.filter((card) => resultSet.has(card.userData.memory.id));
     const count = Math.max(matches.length, 1);
-    const span = Math.min(Math.PI * 1.18, 0.32 * count);
+    const span = (count / (count + 1) - 0.5) * Math.PI * 2;
+    const startAngle = yaw + Math.PI / 2 + (Math.PI - span) / 2;
+    const cameraDirection = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
     matches.forEach((card, index) => {
-      const ratio = count === 1 ? 0.5 : index / (count - 1);
-      const angle = yaw + Math.PI + (ratio - 0.5) * span;
-      const radius = 560 + Math.sin(ratio * Math.PI) * 160;
+      const randomRadius = seeded(index + count * 17 + 61);
+      const randomOffset = seeded(index + count * 23 + 73);
+      const randomHeight = seeded(index + count * 29 + 89);
+      const angle = startAngle + (index / count) * span;
+      const radius = 500 + randomRadius * 1000;
+      const offset = (randomOffset * 2 - 0.5) * 300;
       card.userData.targetPosition.set(
-        center.x + Math.sin(angle) * radius,
-        125 + Math.sin(ratio * Math.PI) * 210 + (index % 2) * 28,
-        center.z + Math.cos(angle) * radius,
+        center.x - Math.sin(angle) * radius + cameraDirection.x * offset,
+        320 + randomHeight * 240,
+        center.z + Math.cos(angle) * radius + cameraDirection.z * offset,
       );
       card.userData.opacityTarget = 1;
       card.userData.appearTarget = 1;
+      card.material.uniforms.uPopScale.value = 1.3;
       card.visible = true;
     });
     this.cards.filter((card) => !resultSet.has(card.userData.memory.id)).forEach((card) => {
       card.userData.opacityTarget = 0;
     });
     this.interactiveCards = matches;
+  }
+
+  refreshExploreLayout(center, zoom) {
+    const centerGridX = Math.trunc(center.x / NAV_GRID_SPACING);
+    const centerGridZ = Math.trunc(center.z / NAV_GRID_SPACING);
+    const radius = Math.floor(
+      THREE.MathUtils.lerp(50, 100, smoothstep(NAV_ZOOM_THRESHOLD, 1, zoom)) / 2,
+    ) + 1;
+    const layoutKey = `${centerGridX}:${centerGridZ}:${radius}`;
+    if (layoutKey === this.navLayoutKey) return;
+    this.navLayoutKey = layoutKey;
+
+    const candidates = [];
+    const candidateKeys = new Set();
+    const maxRing = radius + 8;
+    for (let ring = 0; ring <= maxRing && candidates.length < this.cards.length; ring += 1) {
+      for (let offset = -ring; offset <= ring && candidates.length < this.cards.length; offset += 1) {
+        const cells = ring === 0
+          ? [[centerGridX, centerGridZ]]
+          : [
+            [centerGridX + offset, centerGridZ - ring],
+            [centerGridX + ring, centerGridZ + offset],
+            [centerGridX - offset, centerGridZ + ring],
+            [centerGridX - ring, centerGridZ - offset],
+          ];
+        cells.forEach(([gridX, gridZ]) => {
+          if (candidates.length >= this.cards.length) return;
+          const candidateKey = `${gridX}:${gridZ}`;
+          if (candidateKeys.has(candidateKey)) return;
+          candidateKeys.add(candidateKey);
+          const x = gridX * NAV_GRID_SPACING;
+          const z = gridZ * NAV_GRID_SPACING;
+          const noise = getTerrainNoise(x, z);
+          if (noise > 0.75) candidates.push({ gridX, gridZ, noise });
+        });
+      }
+    }
+
+    const available = new Set(this.cards);
+    const assignments = [];
+    candidates.forEach((candidate) => {
+      const existing = this.cards.find((card) => (
+        available.has(card)
+          && card.userData.gridX === candidate.gridX
+          && card.userData.gridZ === candidate.gridZ
+      ));
+      if (existing) {
+        available.delete(existing);
+        assignments.push([existing, candidate, false]);
+      } else {
+        const [card] = available;
+        if (!card) return;
+        available.delete(card);
+        assignments.push([card, candidate, true]);
+      }
+    });
+
+    assignments.forEach(([card, candidate, reassigned]) => {
+      const user = card.userData;
+      user.gridX = candidate.gridX;
+      user.gridZ = candidate.gridZ;
+      user.terrainNoise = candidate.noise;
+      getTerrainPosition(candidate.gridX, candidate.gridZ, user.targetPosition);
+      if (reassigned) {
+        card.position.copy(user.targetPosition);
+        card.material.uniforms.uOpacity.value = 0;
+      }
+      user.opacityTarget = 1;
+      card.visible = true;
+    });
+    available.forEach((card) => {
+      card.userData.opacityTarget = 0;
+    });
   }
 
   addMemory(memory) {
@@ -257,24 +436,25 @@ export class MemoryCloud {
 
   update(delta, elapsed, cameraTarget, zoom, integrity) {
     this.lastCenter = cameraTarget.clone();
-    const reveal = this.searchMode ? 1 : smoothstep(0.04, 0.58, zoom);
+    const reveal = this.searchMode ? 1 : smoothstep(NAV_ZOOM_THRESHOLD, 0.74, zoom);
+    if (!this.searchMode && zoom > NAV_ZOOM_THRESHOLD) {
+      this.refreshExploreLayout(cameraTarget, zoom);
+    }
     this.cards.forEach((card) => {
       const user = card.userData;
-      if (!this.searchMode && card.position.distanceTo(cameraTarget) > 2800 && !this.selected) {
-        const angle = user.index * 2.399963 + cameraTarget.x * 0.0001;
-        user.targetPosition.set(
-          cameraTarget.x + Math.sin(angle) * (520 + (user.index % 5) * 190),
-          35 + seeded(user.index + 16) * 240,
-          cameraTarget.z + Math.cos(angle) * (520 + (user.index % 5) * 190),
-        );
-      }
       const moveDamping = 1 - Math.pow(0.018, delta);
       card.position.lerp(user.targetPosition, moveDamping);
-      card.position.y += Math.sin(elapsed * user.floatSpeed + user.floatPhase) * delta * 1.8;
+      if (this.searchMode) {
+        card.position.y += Math.sin(elapsed * user.floatSpeed + user.floatPhase) * delta * 1.8;
+      }
       card.lookAt(this.camera.position);
 
       const distance = card.position.distanceTo(this.camera.position);
-      const scale = THREE.MathUtils.clamp(distance / 720, 0.5, 1.34) * user.baseScale;
+      const scale = this.searchMode
+        ? user.searchScale
+        : (3 / Math.max(distance, 1))
+          * THREE.MathUtils.lerp(0.4, 1, user.terrainNoise)
+          * (window.devicePixelRatio || 1);
       card.scale.setScalar(scale);
       const uniform = card.material.uniforms;
       uniform.uHover.value += (user.hoverTarget - uniform.uHover.value) * (1 - Math.pow(0.0005, delta));
