@@ -53,7 +53,10 @@ const fragmentShader = /* glsl */ `
     vec3 paper = mix(vec3(1.0), vec3(252.0, 222.0, 184.0) / 255.0, radial);
     vec3 color = mix(paper, photo.rgb, vHover);
     color *= .9 + grain * .2;
-    float alpha = opacity * uOpacity;
+    // The legacy shader can produce opacity values above 1.0 at the core.
+    // Clamp before normal alpha blending so overlapping nodes do not subtract
+    // the destination color and form dark transparent crescents.
+    float alpha = clamp(opacity * uOpacity, 0.0, 1.0);
     if (alpha < .012) discard;
     float fogVisibility = exp2(
       -FOG_DENSITY * FOG_DENSITY * vFogDepth * vFogDepth * LOG2
@@ -403,9 +406,14 @@ export class MemoryCloud {
   }
 
   setSelected(card) {
+    const previous = this.selected;
+    if (previous && previous !== card) {
+      previous.renderOrder = previous === this.hovered ? 100 : 2;
+    }
     this.selected = card;
     if (card) {
       card.userData.hoverTarget = 1;
+      card.renderOrder = 200;
       this.interactiveCards = [card];
     } else {
       this.interactiveCards = this.searchMode ? this.interactiveCards : this.cards;
@@ -422,9 +430,15 @@ export class MemoryCloud {
 
   setHovered(card) {
     if (card === this.hovered) return;
-    if (this.hovered && this.hovered !== this.selected) this.hovered.userData.hoverTarget = 0;
+    if (this.hovered && this.hovered !== this.selected) {
+      this.hovered.userData.hoverTarget = 0;
+      this.hovered.renderOrder = 2;
+    }
     this.hovered = card;
-    if (this.hovered) this.hovered.userData.hoverTarget = 1;
+    if (this.hovered) {
+      this.hovered.userData.hoverTarget = 1;
+      this.hovered.renderOrder = this.hovered === this.selected ? 200 : 100;
+    }
     this.onHover?.(card);
   }
 

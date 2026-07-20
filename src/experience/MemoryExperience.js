@@ -42,7 +42,7 @@ export class MemoryExperience {
     this.fakeParticles = new FakeParticles(this.scene);
     this.cloud = new MemoryCloud(this.scene, this.camera, memories, {
       onProgress: callbacks.onProgress,
-      onHover: callbacks.onHover,
+      onHover: (card) => callbacks.onHover?.(card),
       onSelect: (card) => callbacks.onSelect?.(card.userData.memory, card),
     });
     this.postFX = new MemoryPostFX(this.renderer, this.scene, this.camera, { mobile: this.mobile });
@@ -225,7 +225,14 @@ export class MemoryExperience {
     this.cloud.update(delta, elapsed, this.rig.lookAt, this.rig.zoom, this.integrity);
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
-    this.postFX.update(elapsed, this.rig.zoom, this.integrity, width, height);
+    this.postFX.update(
+      elapsed,
+      this.rig.zoom,
+      this.integrity,
+      width,
+      height,
+      Boolean(this.cloud.hovered || this.cloud.selected),
+    );
     this.postFX.render(delta);
     this.callbacks.onFrame?.({ zoom: this.rig.zoom, target: this.rig.lookAt });
   };

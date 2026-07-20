@@ -80,7 +80,7 @@ export class MemoryPostFX {
     this.composer.addPass(this.memoryPass);
   }
 
-  update(time, zoom, integrity, width, height) {
+  update(time, zoom, integrity, width, height, memoryInForeground = false) {
     this.memoryPass.uniforms.time.value = time;
     this.memoryPass.uniforms.zoom.value = zoom;
     this.memoryPass.uniforms.integrity.value += (integrity - this.memoryPass.uniforms.integrity.value) * 0.04;
@@ -92,7 +92,9 @@ export class MemoryPostFX {
     this.verticalBlur.uniforms.r.value = 0.5;
     this.rgbShift.uniforms.amount.value = 0.0001 + (1 - integrity) * 0.00055;
     if (this.afterimage.uniforms?.damp) {
-      this.afterimage.uniforms.damp.value = 0.78 + (1 - zoom) * 0.07;
+      this.afterimage.uniforms.damp.value = memoryInForeground
+        ? 0
+        : 0.78 + (1 - zoom) * 0.07;
     }
   }
 
