@@ -11,6 +11,38 @@
 - [`MemoryExperience.js`](../src/experience/MemoryExperience.js)：交互开关、详情打开/关闭和逐帧调度；
 - [`MemoryPostFX.js`](../src/experience/MemoryPostFX.js)：前景节点出现时的残影控制。
 
+本文不依赖上述文件才能成立。源码链接只用于核对；下文会从坐标、噪声、透明混合和状态机的基础概念开始，给出足以在其他 WebGL/游戏引擎中复现的公式与伪代码。
+
+### 1.1 先区分四个容易混淆的概念
+
+| 概念 | 它改变什么 | 它不改变什么 |
+| --- | --- | --- |
+| 地表贴合 | 节点的世界位置 `(x,y,z)` | 不负责图片显现 |
+| Billboard | 节点的旋转，使正面朝向相机 | 不把节点固定在屏幕上 |
+| 照片显现 | 白色纸面与照片颜色的混合比例 | 不移动相机或节点 |
+| 消融与回收 | 片元边界及整体透明度 | 不销毁 Mesh 或纹理 |
+
+这四层共同工作，才会得到“节点像从地表中长出来、悬停时成为照片、离开后又融回地表”的观感。
+
+### 1.2 术语与符号
+
+| 名称 | 符号 | 含义 |
+| --- | --- | --- |
+| 世界平面坐标 | `(x,z)` | 地表上的水平位置 |
+| 地表高度函数 | `H(x,z)` | 给出该位置的 Y 高度 |
+| 地表密度函数 | `D(x,z)` | 判断该位置是粒子聚落还是空洞 |
+| UV 坐标 | `(u,v)` | 图片平面内部从 0 到 1 的二维坐标 |
+| 径向距离 | `r` | 片元到图片中心的归一化距离 |
+| 悬停量 | `h` | `uHover ∈ [0,1]` |
+| 生命周期透明度 | `o` | `uOpacity ∈ [0,1]` |
+| 观察缩放 | `zₘ` | 场景 zoom，范围 0 到 1 |
+
+下图是项目近景状态下的实际画面。暖白大点是尚未悬停的图片节点；它们混在红橙色地表粒子之间，而不是排列在固定屏幕层中。
+
+![近景状态下融入粒子地表的暖白图片节点](images/runtime-terrain-near-nodes.jpg)
+
+*实际近景：白色节点有不同世界深度和投影尺寸，位置随地表聚落分布。*
+
 ## 2. 设计目标
 
 图片节点需要同时满足以下视觉和交互目标：
@@ -26,19 +58,15 @@
 
 ## 3. 系统结构
 
-```mermaid
-flowchart TD
-    A["观察中心与 zoom"] --> B["10 单位地形网格"]
-    B --> C["CPU 复现地表 Simplex Noise"]
-    C --> D{"terrainNoise > 0.75?"}
-    D -- 否 --> E["跳过空洞与低洼区域"]
-    D -- 是 --> F["候选地表节点"]
-    F --> G["稳定哈希排序与节点池分配"]
-    G --> H["复用地表高度和 X/Z 扰动"]
-    H --> I["Billboard 始终面向相机"]
-    I --> J["白点 / 照片混合 Shader"]
-    J --> K["射线拾取、悬停、选择与详情"]
-```
+完整链路可以按一次节点生成过程理解：
+
+1. 把观察中心量化到 10 单位的地形网格；
+2. 在附近网格上计算与粒子地表相同的密度函数 `D(x,z)`；
+3. 只保留 `D(x,z) > 0.75` 的聚落核心；
+4. 用相同高度函数 `H(x,z)` 和相同 X/Z 扰动得到节点世界位置；
+5. 从节点池分配一个平面 Mesh，并让它每帧朝向相机；
+6. 未悬停时 Shader 输出暖白纸面，悬停时混入照片；
+7. 节点越过空间回收边界时，整体透明度归零并回到池中。
 
 节点并不修改粒子地表；它们是独立的 `THREE.Mesh`，但使用与地表完全一致的空间函数定位，再通过颜色、雾化、尺寸和后期处理融入同一视觉系统。
 
@@ -88,6 +116,31 @@ new THREE.PlaneGeometry(512, 512, 1, 1)
 
 这是节点与地表不分离的根本保证。
 
+![图片节点从网格候选点采样同一高度函数并始终朝向相机](images/memory-node-terrain-whiteboard.webp)
+
+*白板图读法：右下角只接受密度大于 0.75 的网格；该网格通过同一 `(x,z)` 输入高度函数，得到地表峰顶的 Y；节点平面位于这个世界点，但旋转始终朝向相机。*
+
+#### CPU 与 GPU 为什么必须逐项一致
+
+粒子地表的高度在 GPU 顶点 Shader 中计算，节点位置在 CPU 中计算。如果二者只使用“相似”噪声而不是同一算法，会产生三种典型误差：
+
+- 噪声梯度表不同：节点会落在另一座虚构山丘上；
+- 频率或常量不同：近处看似贴合，远处逐渐漂离；
+- 只复制 Y 高度、不复制 X/Z 扰动：节点落在规则网格中心，粒子簇却偏在旁边。
+
+因此需要把下列内容视为一份跨 CPU/GPU 的数据协议：
+
+```text
+Simplex skew/unskew 常量
+289 周期的 permutation 算法
+每层噪声的输入频率
+每层噪声的常量偏移
+每层噪声的权重和正负号
+X、Y、Z 三个方向的最终组合方式
+```
+
+维护时不应分别“优化”两份函数。更安全的做法是给一组固定 `(x,z)` 测试样本，在 CPU 侧保存期望值，并用调试 Shader 把 GPU 结果编码成颜色或浮点纹理进行比对。
+
 ### 5.2 网格选址
 
 漫游模式以 10 世界单位为一个逻辑网格：
@@ -128,6 +181,29 @@ node.z = z + (noise(xz × 0.4) - 0.5) × 8
 
 由于粒子和节点使用同一公式，节点会落在对应粒子聚落的表面，不会形成固定高度的悬浮层。
 
+#### 一个数值化的理解方式
+
+假设候选网格为 `(gridX, gridZ) = (18, -7)`，首先得到未扰动坐标：
+
+```text
+x = 18 × 10 = 180
+z = -7 × 10 = -70
+```
+
+之后才把 `(180,-70)` 输入三组高度噪声和两组横向噪声。注意所有噪声都使用原始网格世界坐标作为输入；不能先加入 X/Z 扰动再计算高度，否则 CPU 与 GPU 的求值顺序会不同。
+
+最终节点位置可以抽象为：
+
+```text
+Pnode(x,z) = (
+  x + Jx(x,z),
+  H(x,z),
+  z + Jz(x,z)
+)
+```
+
+其中 `Jx/Jz` 是横向颗粒扰动，`H` 是低频山势叠加高频颗粒后的高度。粒子地表对同一网格点使用完全相同的 `Pnode` 结构。
+
 ## 6. 拖动时的节点池、缓冲和滞回
 
 ### 6.1 为什么不能每格重新分配
@@ -153,14 +229,57 @@ seededMargin ∈ [0, 4]
 
 节点进入外圈后不会立即消失。只有超过自己独立的回收半径，才会归还节点池。不同节点的额外余量不同，所以它们不会在同一条边界上同时回收。
 
-```mermaid
-flowchart LR
-    A["内圈：保持约 12 个可见候选"] --> B["内外圈之间：旧节点继续保留"]
-    B --> C["超过各自外圈：节点归还缓冲池"]
-    C --> D["在拖动方向的新内圈中淡入复用"]
+这是一种空间滞回：出现阈值和消失阈值不同。它消除了边界附近反复横移时的闪烁，也允许节点继续固定在原世界位置。
+
+#### 为什么叫“滞回”
+
+普通单阈值系统只有一条边界：
+
+```text
+distance <= R  → 显示
+distance > R   → 隐藏
 ```
 
-这是一种空间滞回：出现阈值和消失阈值不同。它消除了边界附近反复横移时的闪烁，也允许节点继续固定在原世界位置。
+当相机在 `R` 两侧轻微往返时，节点会逐帧显示、隐藏。滞回系统使用两条不同边界：
+
+```text
+进入内圈 R_in     → 允许分配新节点
+离开外圈 R_out    → 才允许回收旧节点
+并且 R_out > R_in
+```
+
+位于 `R_in < distance <= R_out` 的节点保持上一次状态。这段区域就是缓冲带。
+
+#### 当前参数对应的实际范围
+
+网格间距为 10，使用 Chebyshev 距离：
+
+```text
+distanceGrid = max(abs(nodeGridX - centerGridX),
+                   abs(nodeGridZ - centerGridZ))
+```
+
+这等价于以观察中心为中心的正方形范围，计算量比欧氏距离小，并与候选网格遍历方式一致。
+
+| zoom | 内圈半径（格） | 内圈世界半径 | 基础外圈（格） | 基础外圈世界半径 |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.70 | 24 | 240 | 39 | 390 |
+| 0.85 | 18 | 180 | 29 | 290 |
+| 1.00 | 12 | 120 | 19 | 190 |
+
+每个节点还增加 0–4 格的确定性余量，所以同一方向上最早和最晚回收的节点可相差最多 40 世界单位。内圈负责保持约 12 个候选，外圈只保留已经存在的节点，不会把所有缓冲实例同时显示在中心。
+
+#### 为什么需要额外实例
+
+假设画面中正好只有 12 个 Mesh，并把 `R_out` 放大到 300。相机移动后，旧 Mesh 会正确留在后方，但新内圈没有空闲 Mesh 可以生成前方节点，于是画面暂时变空。
+
+当前每段记忆创建 3 个漫游实例，相当于把节点池扩大到可见目标的数倍：
+
+- 第一部分维持当前内圈密度；
+- 第二部分留在拖动尾部，避免突然消失；
+- 第三部分可以在拖动前方淡入。
+
+这是“延迟回收”与“预先补位”必须同时存在的原因。
 
 ### 6.3 节点复用
 
@@ -189,6 +308,16 @@ card.lookAt(camera.position);
 
 Billboard 不代表节点固定在屏幕上。节点仍然处于世界坐标中，拖动场景时会产生正确的视差和位移。
 
+从矩阵角度看，节点的位置向量不变，只重建旋转部分：
+
+```text
+forward = normalize(cameraPosition - nodePosition)
+right   = normalize(cross(worldUp, forward))
+up      = cross(forward, right)
+```
+
+`right/up/forward` 构成节点的朝向基。Three.js 的 `lookAt()` 完成等价操作。节点材质使用 `DoubleSide`，可以容忍不同坐标系中平面正面的符号差异。
+
 ## 8. 节点尺寸如何融入地表
 
 漫游模式的缩放公式为：
@@ -198,6 +327,15 @@ scale = 3 / distanceToCamera
       × lerp(0.4, 1.0, terrainNoise)
       × devicePixelRatio
 ```
+
+512 大小的平面先乘以该 world scale，再经过透视投影。近似忽略相机倾角时，屏幕尺寸满足：
+
+```text
+screenSize ∝ planeSize × worldScale / distance
+           ∝ 512 × 3 × noiseScale / distance²
+```
+
+所以它不是严格的恒定屏幕尺寸，而是随靠近快速增大。这是有意设计：远处只留下很小的记忆信号，真正靠近后才成为可操作节点。
 
 它产生以下效果：
 
@@ -248,9 +386,35 @@ vec3 color = mix(paper, photo.rgb, vHover);
 
 当 `uHover` 增大，颜色逐步从纸面过渡到照片纹理。白点和照片不是两个 DOM/3D 对象切换，而是同一 Mesh、同一 Shader 中的连续混合，因此不会发生位置或层级跳变。
 
+![指针悬停后同一节点扩大并逐步显露照片](images/runtime-memory-node-hover.jpg)
+
+*实际悬停：中央偏右节点的外圈扩大，内部已经从暖白纸面混入照片。照片仍位于原世界位置，镜头没有进行角度校正。*
+
+### 9.4 阻尼速度的可解释性
+
+状态更新使用统一形式：
+
+```text
+value += (target - value) × (1 - base^delta)
+```
+
+把它展开后，误差随时间按 `base^time` 衰减，与帧率无关。当前几个状态的近似半衰期为：
+
+| 状态 | base | 误差减半时间 |
+| --- | ---: | ---: |
+| 悬停 `uHover` | 0.0005 | 约 0.091 秒 |
+| 新增节点 `uAppear` | 0.006 | 约 0.136 秒 |
+| 整体透明度 `uOpacity` | 0.012 | 约 0.157 秒 |
+
+悬停最快，保证响应；整体透明度稍慢，避免节点回收显得像开关。
+
 ## 10. 消融是如何实现的
 
 当前节点的“消融”由四层机制共同完成，不是单一透明度动画。
+
+![径向距离、受保护核心、颗粒边缘和生命周期透明度的四阶段消融](images/memory-node-dissolve-whiteboard.webp)
+
+*白板图读法：先求片元半径 `r`；0–0.8 是完整核心，0.8–1.0 是噪声侵蚀环；最后所有片元再乘生命周期透明度。下方曲线显示 alpha 在核心保持 1，在外圈带噪下降。*
 
 ### 10.1 第一层：径向边界
 
@@ -281,14 +445,35 @@ directionalNoise = average(
 
 它让消融边界在不同角度具有不同强度，避免形成均匀的圆形羽化。
 
-核心逻辑可概括为：
+完整公式可以写成：
 
 ```text
-core = radial < 0.8 ? 1 : 0
-edgeFade = 1 - smoothstep(0.8, 1.0, radial)
-edge = mix(1, grain, edgeStrength) × edgeFade
-opacity = core + edge
+r = length((uv - 0.5) × 2)
+theta = atan(centered.y, centered.x)
+
+g = hash(uv × 10 + time × 0.0001)
+d = 0.5 × (
+      0.5 × (cos((theta + π/4) × 2) + 1)
+    + 0.5 × (cos(theta + π/4) + 1)
+    )
+
+f = 1 - smoothstep(0.8, 1.0, r)
+core = 1 - step(0.8, r)
+edgeStrength = (1 - f) × (0.75 + 0.25 × d)
+edge = mix(1, g, edgeStrength) × f
+shapeOpacity = core + edge
 ```
+
+逐项解释：
+
+- `r` 把方形 UV 映射成以中心为原点的圆形距离；
+- `g` 是每个片元不同的颗粒值，乘 `time × 0.0001` 只产生极慢变化，避免边缘像电视雪花一样抖动；
+- `d` 随角度变化，让某些方向更容易暴露颗粒噪声；
+- `f` 在 0.8 以内为 1，接近 1.0 时平滑降到 0；
+- `core` 保护内部圆盘；
+- `edge` 只在外圈把规则羽化替换成噪声侵蚀。
+
+在核心区域，`core + edge` 可能达到 2。这不是最终 alpha；后续 clamp 会把它饱和为 1，从而保证中心完全不透明。
 
 ### 10.4 第四层：生命周期透明度
 
@@ -312,6 +497,27 @@ opacityTarget × reveal × integrity
 - `integrity` 表示记忆完整度，统一影响场景的衰退程度。
 
 因此用户靠近时，节点会在很窄但平滑的 zoom 区间中出现；节点离开保留外圈后，则由 `uOpacity` 阻尼淡出。
+
+#### zoom 显现曲线
+
+`smoothstep(0.7, 0.74, zoom)` 不是线性插值，而是三次 Hermite 曲线：
+
+```text
+x = clamp((zoom - 0.7) / 0.04, 0, 1)
+reveal = x² × (3 - 2x)
+```
+
+几个采样点：
+
+| zoom | x | reveal |
+| ---: | ---: | ---: |
+| 0.700 | 0.00 | 0.000 |
+| 0.710 | 0.25 | 0.156 |
+| 0.720 | 0.50 | 0.500 |
+| 0.730 | 0.75 | 0.844 |
+| 0.740 | 1.00 | 1.000 |
+
+曲线在首尾的斜率为 0，所以节点不会在阈值处突然开始或停止变化。
 
 ### 10.5 为什么要 clamp alpha
 
@@ -369,19 +575,48 @@ clamp(opacity * uOpacity, 0.0, 1.0)
 
 ## 14. 节点状态流
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pooled: 未分配
-    Pooled --> FadingIn: 分配到地表候选点
-    FadingIn --> WhiteNode: uOpacity 接近目标值
-    WhiteNode --> PhotoReveal: 指针悬停
-    PhotoReveal --> Selected: 点击节点
-    Selected --> WhiteNode: 关闭详情
-    PhotoReveal --> WhiteNode: 指针离开
-    WhiteNode --> Retained: 离开内圈但仍在保留外圈
-    Retained --> WhiteNode: 观察中心返回
-    Retained --> Pooled: 超过独立回收半径
+| 当前状态 | 触发条件 | 下一状态 | 连续变量变化 |
+| --- | --- | --- | --- |
+| 未分配 | 获得地表候选点 | 淡入 | `opacityTarget: 0 → 1` |
+| 淡入 | `uOpacity` 接近目标 | 白色节点 | 保持纸面颜色 |
+| 白色节点 | 指针悬停 | 照片显现 | `hoverTarget: 0 → 1` |
+| 照片显现 | 点击 | 已选择 | `renderOrder: 100 → 200` |
+| 已选择 | 关闭详情 | 白色节点或悬停 | 清除 selected，恢复交互 |
+| 照片显现 | 指针离开 | 白色节点 | `hoverTarget: 1 → 0` |
+| 白色节点 | 离开内圈但未出外圈 | 保留 | 位置和 opacity 不变 |
+| 保留 | 观察中心返回 | 白色节点 | 继续复用原世界位置 |
+| 保留 | 超过独立外圈 | 未分配 | `opacityTarget: 1 → 0` |
+
+### 14.1 可移植伪代码
+
+```text
+updateLayout(cameraTarget, zoom):
+    centerCell = trunc(cameraTarget.xz / 10)
+    innerRadius = round(lerp(24, 12, smoothstep(0.7, 1, zoom)))
+    outerRadius = max(14, floor(innerRadius * 1.65))
+
+    for each assigned node:
+        distance = chebyshev(node.cell, centerCell)
+        if distance <= outerRadius + node.margin:
+            retain node
+        else:
+            return node to pool
+
+    candidates = all cells inside innerRadius
+        where terrainDensity(cell * 10) > 0.75
+        and cell is not occupied
+
+    deterministically sort candidates
+    assign pooled nodes until inner area contains about 12 nodes
+
+updateNode(node, delta):
+    node.position -> terrainPosition(node.cell)
+    node.rotation -> face camera
+    node.hover -> damp toward hoverTarget
+    node.opacity -> damp toward opacityTarget * reveal(zoom) * integrity
 ```
+
+这段伪代码不依赖 Three.js；只需要目标引擎支持程序噪声、透明材质、相机朝向和射线拾取。
 
 ## 15. 性能与资源模型
 
@@ -456,4 +691,3 @@ CPU 的主要成本是布局刷新时的候选噪声计算；GPU 的主要成本
 | 片元丢弃阈值 | 0.012 | 极低 alpha 片元裁剪阈值 |
 
 调整这些参数时应成组验证。尤其不要只扩大保留半径而不提供额外节点池，否则新视野会暂时缺少可用节点。
-
