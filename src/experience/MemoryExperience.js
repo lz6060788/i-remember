@@ -173,20 +173,18 @@ export class MemoryExperience {
     if (!card) return;
     this.disableExplore();
     this.cloud.setSelected(card);
-    this.rig.focusOn(card.position.clone(), onComplete);
+    onComplete?.();
   }
 
   restoreFromMemory(onComplete) {
     this.cloud.setSelected(null);
-    this.rig.restore(() => {
-      if (this.cloud.searchMode) {
-        this.rig.enabled = false;
-        this.cloud.setInteractionEnabled(true);
-      } else {
-        this.enableExplore();
-      }
-      onComplete?.();
-    });
+    if (this.cloud.searchMode) {
+      this.rig.enabled = false;
+      this.cloud.setInteractionEnabled(true);
+    } else {
+      this.enableExplore();
+    }
+    onComplete?.();
   }
 
   async addMemory(memory) {
