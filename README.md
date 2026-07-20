@@ -52,4 +52,10 @@ src/
 └── styles.css                   # 完整界面与响应式样式
 ```
 
-设计说明和实现计划位于 `docs/superpowers/specs/`。
+## 技术文档
+
+- [无限粒子地表与拖动漫游](docs/INFINITE_PARTICLE_TERRAIN.md)
+- [图片节点的地表融合与消融](docs/MEMORY_NODE_TERRAIN_DISSOLVE.md)
+- [原站粒子系统结构](docs/ORIGINAL_PARTICLE_IMPLEMENTATION.md)
+
+早期设计说明和实现计划位于 `docs/superpowers/specs/`。
