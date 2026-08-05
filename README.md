@@ -29,6 +29,12 @@ npm run build
 npm run preview
 ```
 
+## GitHub Pages 部署
+
+仓库包含 GitHub Pages 自动部署工作流。推送到 `master` 后，GitHub Actions 会安装依赖、构建站点并发布 `dist/`。
+
+首次部署前，在仓库的 **Settings → Pages → Build and deployment → Source** 中选择 **GitHub Actions**。工作流也支持在 Actions 页面手动触发。
+
 ## 操作
 
 - 拖动场景：改变观察方向并穿行粒子海
